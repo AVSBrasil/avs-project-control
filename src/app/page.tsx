@@ -1,4 +1,4 @@
-
+```tsx
 import {
   FolderKanban,
   Radio,
@@ -14,22 +14,19 @@ import { supabase } from "@/lib/supabase";
 export const dynamic = "force-dynamic";
 
 export default async function Dashboard() {
-  const [
-    { count: projects, error: projectsError },
-    { count: links, error: linksError },
-    { count: sites, error: sitesError },
-    { count: employees, error: employeesError },
-  ] = await Promise.all([
+  const results = await Promise.all([
     supabase.from("projects").select("*", { count: "exact", head: true }),
     supabase.from("links").select("*", { count: "exact", head: true }),
     supabase.from("sites").select("*", { count: "exact", head: true }),
     supabase.from("employees").select("*", { count: "exact", head: true }),
   ]);
 
+  const tables = ["projects", "links", "sites", "employees"];
+
   const stats = [
     {
       title: "Projetos",
-      value: projects ?? 0,
+      value: results[0].count,
       description: "Projetos cadastrados",
       icon: FolderKanban,
       href: "/projetos",
@@ -38,7 +35,7 @@ export default async function Dashboard() {
     },
     {
       title: "Enlaces",
-      value: links ?? 0,
+      value: results[1].count,
       description: "Enlaces cadastrados",
       icon: Radio,
       href: "/enlaces",
@@ -47,7 +44,7 @@ export default async function Dashboard() {
     },
     {
       title: "Sites",
-      value: sites ?? 0,
+      value: results[2].count,
       description: "Sites cadastrados",
       icon: MapPin,
       href: "/sites",
@@ -56,7 +53,7 @@ export default async function Dashboard() {
     },
     {
       title: "Colaboradores",
-      value: employees ?? 0,
+      value: results[3].count,
       description: "Equipe cadastrada",
       icon: Users,
       href: "/colaboradores",
@@ -64,6 +61,13 @@ export default async function Dashboard() {
       background: "#f5f3ff",
     },
   ];
+
+  const errors = results
+    .map((result, index) => ({
+      table: tables[index],
+      message: result.error?.message,
+    }))
+    .filter((item) => item.message);
 
   const modules = [
     {
@@ -104,13 +108,6 @@ export default async function Dashboard() {
     },
   ];
 
-  const errors = [
-    projectsError,
-    linksError,
-    sitesError,
-    employeesError,
-  ].filter(Boolean);
-
   return (
     <div className="space-y-8">
       <section className="flex flex-col gap-2">
@@ -127,8 +124,12 @@ export default async function Dashboard() {
 
       {errors.length > 0 && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          Não foi possível carregar todos os indicadores. Verifique as
-          permissões de acesso do Supabase.
+          <strong>Erro ao consultar o Supabase:</strong>
+          {errors.map((error) => (
+            <p key={error.table} className="mt-2">
+              Tabela {error.table}: {error.message}
+            </p>
+          ))}
         </div>
       )}
 
@@ -160,7 +161,7 @@ export default async function Dashboard() {
               </p>
 
               <h2 className="mt-1 text-4xl font-bold text-slate-800">
-                {stat.value}
+                {stat.value === null ? "Erro" : stat.value}
               </h2>
 
               <p className="mt-2 text-sm text-slate-400">
@@ -216,3 +217,4 @@ export default async function Dashboard() {
     </div>
   );
 }
+```
