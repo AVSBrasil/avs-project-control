@@ -20,14 +20,8 @@ type Site = {
 
 type FormData = {
   name: string;
-  latitudeDegrees: string;
-  latitudeMinutes: string;
-  latitudeSeconds: string;
-  latitudeDirection: string;
-  longitudeDegrees: string;
-  longitudeMinutes: string;
-  longitudeSeconds: string;
-  longitudeDirection: string;
+  latitude: string;
+  longitude: string;
   state: string;
   tower_height: string;
   address: string;
@@ -41,14 +35,8 @@ const supabase = createClient();
 
 const emptyForm: FormData = {
   name: "",
-  latitudeDegrees: "",
-  latitudeMinutes: "",
-  latitudeSeconds: "",
-  latitudeDirection: "S",
-  longitudeDegrees: "",
-  longitudeMinutes: "",
-  longitudeSeconds: "",
-  longitudeDirection: "W",
+  latitude: "",
+  longitude: "",
   state: "",
   tower_height: "",
   address: "",
@@ -79,42 +67,27 @@ function calculateDistance(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-// Converte graus decimais para graus, minutos e segundos.
-function decimalToDMS(value: number) {
-  const absolute = Math.abs(value);
-  const degrees = Math.floor(absolute);
-  const minutesValue = (absolute - degrees) * 60;
-  const minutes = Math.floor(minutesValue);
-  const seconds = ((minutesValue - minutes) * 60).toFixed(3);
+// Converte uma coordenada GMS digitada em um único campo para decimal.
+// Exemplos: 12 48 58.15 S | 55° 42' 30.20" W
+function parseDMS(value: string, isLatitude: boolean): number | null {
+  const text = value.trim().toUpperCase().replace(/,/g, ".");
 
-  return {
-    degrees: String(degrees),
-    minutes: String(minutes),
-    seconds,
-  };
-}
+  const match = text.match(
+    /^(\d{1,3})\s*(?:°\s*)?(\d{1,2})\s*(?:['′]\s*)?(\d{1,2}(?:\.\d+)?)\s*(?:["″]\s*)?([NSEW])$/
+  );
 
-// Converte graus, minutos e segundos para decimal.
-function dmsToDecimal(
-  degreesText: string,
-  minutesText: string,
-  secondsText: string,
-  direction: string,
-  maxDegrees: number
-): number | null {
-  if (
-    degreesText.trim() === "" ||
-    minutesText.trim() === "" ||
-    secondsText.trim() === ""
-  ) {
-    return null;
-  }
+  if (!match) return null;
 
-  const degrees = Number(degreesText);
-  const minutes = Number(minutesText);
-  const seconds = Number(secondsText.replace(",", "."));
+  const degrees = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3]);
+  const direction = match[4];
+
+  const allowedDirections = isLatitude ? ["N", "S"] : ["E", "W"];
+  const maxDegrees = isLatitude ? 90 : 180;
 
   if (
+    !allowedDirections.includes(direction) ||
     !Number.isInteger(degrees) ||
     !Number.isInteger(minutes) ||
     !Number.isFinite(seconds) ||
@@ -123,12 +96,9 @@ function dmsToDecimal(
     minutes < 0 ||
     minutes >= 60 ||
     seconds < 0 ||
-    seconds >= 60
+    seconds >= 60 ||
+    (degrees === maxDegrees && (minutes !== 0 || seconds !== 0))
   ) {
-    return null;
-  }
-
-  if (degrees === maxDegrees && (minutes !== 0 || seconds !== 0)) {
     return null;
   }
 
@@ -139,14 +109,24 @@ function dmsToDecimal(
     : decimal;
 }
 
-function formatDMS(value: number, isLatitude: boolean) {
-  const dms = decimalToDMS(value);
+// Converte decimal para uma única string no formato GMS.
+function decimalToDMS(value: number, isLatitude: boolean): string {
+  const absolute = Math.abs(value);
+
+  const degrees = Math.floor(absolute);
+  const minutesValue = (absolute - degrees) * 60;
+  const minutes = Math.floor(minutesValue);
+  const seconds = ((minutesValue - minutes) * 60).toFixed(3);
 
   const direction = isLatitude
     ? value < 0 ? "S" : "N"
     : value < 0 ? "W" : "E";
 
-  return `${dms.degrees.padStart(isLatitude ? 2 : 3, "0")}° ${dms.minutes.padStart(2, "0")}' ${dms.seconds.padStart(6, "0")}" ${direction}`;
+  return `${String(degrees).padStart(isLatitude ? 2 : 3, "0")} ${String(minutes).padStart(2, "0")} ${seconds.padStart(6, "0")} ${direction}`;
+}
+
+function formatDMS(value: number, isLatitude: boolean) {
+  return decimalToDMS(value, isLatitude);
 }
 
 export default function SitesPage() {
@@ -184,24 +164,12 @@ export default function SitesPage() {
   }
 
   function editSite(site: Site) {
-    const latitude = decimalToDMS(site.latitude);
-    const longitude = decimalToDMS(site.longitude);
-
     setEditingId(site.id);
 
     setForm({
       name: site.name || "",
-
-      latitudeDegrees: latitude.degrees,
-      latitudeMinutes: latitude.minutes,
-      latitudeSeconds: latitude.seconds,
-      latitudeDirection: site.latitude < 0 ? "S" : "N",
-
-      longitudeDegrees: longitude.degrees,
-      longitudeMinutes: longitude.minutes,
-      longitudeSeconds: longitude.seconds,
-      longitudeDirection: site.longitude < 0 ? "W" : "E",
-
+      latitude: decimalToDMS(Number(site.latitude), true),
+      longitude: decimalToDMS(Number(site.longitude), false),
       state: site.state || "",
       tower_height:
         site.tower_height == null ? "" : String(site.tower_height),
@@ -267,21 +235,8 @@ export default function SitesPage() {
     setSaving(true);
     setMessage("");
 
-    const latitude = dmsToDecimal(
-      form.latitudeDegrees,
-      form.latitudeMinutes,
-      form.latitudeSeconds,
-      form.latitudeDirection,
-      90
-    );
-
-    const longitude = dmsToDecimal(
-      form.longitudeDegrees,
-      form.longitudeMinutes,
-      form.longitudeSeconds,
-      form.longitudeDirection,
-      180
-    );
+    const latitude = parseDMS(form.latitude, true);
+    const longitude = parseDMS(form.longitude, false);
 
     if (
       !form.name.trim() ||
@@ -290,7 +245,7 @@ export default function SitesPage() {
       longitude === null
     ) {
       setMessage(
-        "Preencha nome, estado e coordenadas válidas em graus, minutos e segundos."
+        "Preencha nome, estado e coordenadas válidas. Exemplos: 12 48 58.15 S e 55 42 30.20 W."
       );
       setSaving(false);
       return;
@@ -417,102 +372,8 @@ export default function SitesPage() {
     borderRadius: 7,
     background: "white",
     color: "#172033",
+    boxSizing: "border-box",
   };
-
-  function CoordinateInput({
-    title,
-    degreesField,
-    minutesField,
-    secondsField,
-    directionField,
-    directions,
-  }: {
-    title: string;
-    degreesField: keyof FormData;
-    minutesField: keyof FormData;
-    secondsField: keyof FormData;
-    directionField: keyof FormData;
-    directions: { label: string; value: string }[];
-  }) {
-    return (
-      <div
-        style={{
-          padding: 18,
-          border: "1px solid #dbe3ed",
-          borderRadius: 10,
-          background: "#f8fafc",
-        }}
-      >
-        <label style={{ fontWeight: 700, color: "#123b65" }}>
-          {title} *
-        </label>
-
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-            gap: 8,
-            marginTop: 10,
-          }}
-        >
-          <label>
-            <span style={{ fontSize: 12, color: "#64748b" }}>Graus (°)</span>
-            <input
-              required
-              type="number"
-              min="0"
-              step="1"
-              value={form[degreesField]}
-              onChange={(e) => update(degreesField, e.target.value)}
-              style={inputStyle}
-            />
-          </label>
-
-          <label>
-            <span style={{ fontSize: 12, color: "#64748b" }}>Minutos (')</span>
-            <input
-              required
-              type="number"
-              min="0"
-              max="59"
-              step="1"
-              value={form[minutesField]}
-              onChange={(e) => update(minutesField, e.target.value)}
-              style={inputStyle}
-            />
-          </label>
-
-          <label>
-            <span style={{ fontSize: 12, color: "#64748b" }}>Segundos (")</span>
-            <input
-              required
-              type="text"
-              inputMode="decimal"
-              placeholder="00,000"
-              value={form[secondsField]}
-              onChange={(e) => update(secondsField, e.target.value)}
-              style={inputStyle}
-            />
-          </label>
-
-          <label>
-            <span style={{ fontSize: 12, color: "#64748b" }}>Direção</span>
-            <select
-              value={form[directionField]}
-              onChange={(e) => update(directionField, e.target.value)}
-              style={inputStyle}
-            >
-              {directions.map((direction) => (
-                <option key={direction.value} value={direction.value}>
-                  {direction.value}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <main
@@ -563,34 +424,66 @@ export default function SitesPage() {
         </h3>
 
         <p style={{ fontSize: 13, color: "#64748b", marginBottom: 15 }}>
-          Informe as coordenadas em graus, minutos e segundos (GMS).
-          Utilize segundos com até três casas decimais.
+          Digite cada coordenada em um único campo, no formato graus, minutos
+          e segundos (GMS), incluindo a direção.
         </p>
 
-        <div style={{ display: "grid", gap: 15 }}>
-          <CoordinateInput
-            title="Latitude"
-            degreesField="latitudeDegrees"
-            minutesField="latitudeMinutes"
-            secondsField="latitudeSeconds"
-            directionField="latitudeDirection"
-            directions={[
-              { label: "Sul (S)", value: "S" },
-              { label: "Norte (N)", value: "N" },
-            ]}
-          />
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit,minmax(250px,1fr))",
+            gap: 18,
+          }}
+        >
+          <label
+            style={{
+              padding: 18,
+              border: "1px solid #dbe3ed",
+              borderRadius: 10,
+              background: "#f8fafc",
+              fontWeight: 700,
+              color: "#123b65",
+            }}
+          >
+            Latitude (GMS) *
+            <input
+              required
+              type="text"
+              inputMode="text"
+              placeholder="Ex.: 12 48 58.15 S"
+              value={form.latitude}
+              onChange={(e) => update("latitude", e.target.value)}
+              style={inputStyle}
+            />
+            <span style={{ display: "block", marginTop: 7, fontSize: 12, fontWeight: 400, color: "#64748b" }}>
+              Utilize N para Norte ou S para Sul.
+            </span>
+          </label>
 
-          <CoordinateInput
-            title="Longitude"
-            degreesField="longitudeDegrees"
-            minutesField="longitudeMinutes"
-            secondsField="longitudeSeconds"
-            directionField="longitudeDirection"
-            directions={[
-              { label: "Oeste (W)", value: "W" },
-              { label: "Leste (E)", value: "E" },
-            ]}
-          />
+          <label
+            style={{
+              padding: 18,
+              border: "1px solid #dbe3ed",
+              borderRadius: 10,
+              background: "#f8fafc",
+              fontWeight: 700,
+              color: "#123b65",
+            }}
+          >
+            Longitude (GMS) *
+            <input
+              required
+              type="text"
+              inputMode="text"
+              placeholder="Ex.: 55 42 30.20 W"
+              value={form.longitude}
+              onChange={(e) => update("longitude", e.target.value)}
+              style={inputStyle}
+            />
+            <span style={{ display: "block", marginTop: 7, fontSize: 12, fontWeight: 400, color: "#64748b" }}>
+              Utilize E para Leste ou W para Oeste.
+            </span>
+          </label>
         </div>
 
         <label style={{ display: "block", marginTop: 20 }}>
@@ -613,7 +506,8 @@ export default function SitesPage() {
               color: message.startsWith("ATENÇÃO") ||
                 message.startsWith("Erro") ||
                 message.startsWith("Já existe") ||
-                message.startsWith("Não foi")
+                message.startsWith("Não foi") ||
+                message.startsWith("Preencha")
                 ? "#b91c1c"
                 : "#15803d",
             }}
@@ -803,4 +697,3 @@ export default function SitesPage() {
     </main>
   );
 }
-
