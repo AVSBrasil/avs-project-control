@@ -55,8 +55,8 @@ export default function NovoEnlacePage() {
 
   // Identifica o projeto selecionado
   const selectedProject = projects.find(
-    p => p.id === projectId
-  );
+  p => String(p.id) === String(projectId)
+);
 
   // Identifica o estado do projeto
   const projectState = selectedProject?.state
