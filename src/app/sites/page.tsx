@@ -1,4 +1,5 @@
 
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -15,6 +16,27 @@ type Site = {
 };
 
 const supabase = createClient();
+
+function calculateDistance(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+) {
+  const R = 6371000;
+  const rad = (value: number) => (value * Math.PI) / 180;
+
+  const dLat = rad(lat2 - lat1);
+  const dLon = rad(lon2 - lon1);
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(lat1)) *
+      Math.cos(rad(lat2)) *
+      Math.sin(dLon / 2) ** 2;
+
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 export default function SitesPage() {
   const [sites, setSites] = useState<Site[]>([]);
@@ -65,10 +87,27 @@ export default function SitesPage() {
     setSaving(true);
     setMessage("");
 
+    const latitude = Number(form.latitude);
+    const longitude = Number(form.longitude);
+
+    if (
+      !form.name.trim() ||
+      !form.state.trim() ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      setMessage("Preencha os campos obrigatórios com valores válidos.");
+      setSaving(false);
+      return;
+    }
+
     const { data: existing, error: searchError } = await supabase
       .from("sites")
-      .select("id, name")
-      .ilike("name", form.name.trim());
+      .select("id, name, latitude, longitude");
 
     if (searchError) {
       setMessage("Erro ao verificar sites existentes: " + searchError.message);
@@ -76,17 +115,47 @@ export default function SitesPage() {
       return;
     }
 
-    if (existing && existing.length > 0) {
-      setMessage("Já existe um site com esse nome.");
+    const normalizedName = form.name.trim().toLowerCase();
+
+    const sameName = existing?.find(
+      (site) => site.name.trim().toLowerCase() === normalizedName
+    );
+
+    if (sameName) {
+      setMessage(
+        `Já existe um site chamado "${sameName.name}". Utilize o cadastro existente.`
+      );
+      setSaving(false);
+      return;
+    }
+
+    const nearbySite = existing
+      ?.map((site) => ({
+        site,
+        distance: calculateDistance(
+          latitude,
+          longitude,
+          Number(site.latitude),
+          Number(site.longitude)
+        ),
+      }))
+      .filter((item) => Number.isFinite(item.distance))
+      .sort((a, b) => a.distance - b.distance)
+      .find((item) => item.distance <= 500);
+
+    if (nearbySite) {
+      setMessage(
+        `ATENÇÃO: O site "${nearbySite.site.name}" está a aproximadamente ${Math.round(nearbySite.distance)} metros. Utilize o cadastro existente.`
+      );
       setSaving(false);
       return;
     }
 
     const { error } = await supabase.from("sites").insert({
       name: form.name.trim(),
-      latitude: Number(form.latitude),
-      longitude: Number(form.longitude),
-      state: form.state.toUpperCase(),
+      latitude,
+      longitude,
+      state: form.state.trim().toUpperCase(),
       tower_height: form.tower_height ? Number(form.tower_height) : null,
       address: form.address || null,
       address_number: form.address_number || null,
@@ -186,7 +255,11 @@ export default function SitesPage() {
           />
         </label>
 
-        {message && <p>{message}</p>}
+        {message && (
+          <p style={{ marginTop: 15, fontWeight: 600 }}>
+            {message}
+          </p>
+        )}
 
         <button
           type="submit"
@@ -198,7 +271,7 @@ export default function SitesPage() {
             color: "white",
             border: 0,
             borderRadius: 8,
-            cursor: "pointer"
+            cursor: saving ? "not-allowed" : "pointer"
           }}
         >
           {saving ? "Salvando..." : "Cadastrar Site"}
@@ -209,7 +282,16 @@ export default function SitesPage() {
 
       <h2 style={{ color: "#123b65" }}>Sites cadastrados</h2>
 
-      <button onClick={loadSites} disabled={loading}>
+      <button
+        type="button"
+        onClick={loadSites}
+        disabled={loading}
+        style={{
+          marginTop: 12,
+          padding: "10px 18px",
+          cursor: "pointer"
+        }}
+      >
         {loading ? "Carregando..." : "Atualizar lista"}
       </button>
 
@@ -238,6 +320,7 @@ export default function SitesPage() {
                 )}
               </tr>
             </thead>
+
             <tbody>
               {sites.map((site) => (
                 <tr key={site.id}>
@@ -256,4 +339,3 @@ export default function SitesPage() {
     </main>
   );
 }
-
