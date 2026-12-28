@@ -10,6 +10,7 @@ import {
   MapPin,
   Users,
   Settings,
+  Building2,
 } from "lucide-react";
 
 export default function AppLayout({
@@ -28,6 +29,7 @@ export default function AppLayout({
     { name: "Projetos", href: "/projetos", icon: FolderKanban },
     { name: "Enlaces", href: "/enlaces", icon: Radio },
     { name: "Sites", href: "/sites", icon: MapPin },
+    { name: "Clientes", href: "/clientes", icon: Building2 },
   ];
 
   return (
