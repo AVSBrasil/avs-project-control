@@ -9,6 +9,7 @@ export default async function ProjetosPage() {
     .from("projects")
     .select(`
       id,
+      project_number,
       request_date,
       requester,
       client_id,
@@ -78,6 +79,7 @@ export default async function ProjetosPage() {
 
               <thead className="bg-gray-100 text-gray-700">
                 <tr>
+                  <th className="p-3">Nº do Projeto</th>
                   <th className="p-3">Solicitante</th>
                   <th className="p-3">Cliente</th>
                   <th className="p-3">Estado</th>
@@ -98,6 +100,12 @@ export default async function ProjetosPage() {
                       key={projeto.id}
                       className="border-b hover:bg-gray-50"
                     >
+
+                      <td className="p-3 font-bold text-blue-700">
+                        {projeto.project_number != null
+                          ? String(projeto.project_number).padStart(6, "0")
+                          : "-"}
+                      </td>
 
                       <td className="p-3 font-medium">
                         {projeto.requester || "-"}
