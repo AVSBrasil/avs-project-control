@@ -50,7 +50,16 @@ export default function Dashboard() {
 }}>
   <Radio size={18} /> Enlaces
 </a>
-        <p><MapPin size={18} /> Sites</p>
+        <a href="/sites" style={{
+  color: "white",
+  textDecoration: "none",
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  marginBottom: 16
+}}>
+  <MapPin size={18} /> Sites
+</a>
         <p><Users size={18} /> Equipes</p>
         <p><Settings size={18} /> Configurações</p>
       </aside>
