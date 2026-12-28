@@ -59,9 +59,9 @@ export default function NovoEnlacePage() {
 );
 
   // Identifica o estado do projeto
-  const projectState = selectedProject?.state
-    ?.trim()
-    .toUpperCase();
+  const projectState = String(
+  selectedProject?.state || ""
+).trim().toUpperCase();
 
   // Exibe somente sites do mesmo estado do projeto
   const filteredSites = projectState
