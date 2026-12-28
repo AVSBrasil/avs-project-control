@@ -9,6 +9,7 @@ export default function NovoProjetoPage() {
   const router = useRouter();
   const supabase = createClient();
 
+  const [numeroProjeto, setNumeroProjeto] = useState("");
   const [data, setData] = useState("");
   const [solicitante, setSolicitante] = useState("");
   const [cliente, setCliente] = useState("");
@@ -46,11 +47,36 @@ export default function NovoProjetoPage() {
   async function salvarProjeto(e: FormEvent) {
     e.preventDefault();
     setErro("");
+
+    if (!/^[0-9]{6}$/.test(numeroProjeto)) {
+      setErro("O número do projeto deve conter exatamente 6 dígitos.");
+      return;
+    }
+
     setSalvando(true);
+
+    const { data: existente, error: consultaError } = await supabase
+      .from("projects")
+      .select("id")
+      .eq("project_number", numeroProjeto)
+      .maybeSingle();
+
+    if (consultaError) {
+      setSalvando(false);
+      setErro("Erro ao verificar número do projeto: " + consultaError.message);
+      return;
+    }
+
+    if (existente) {
+      setSalvando(false);
+      setErro("Este número de projeto já está cadastrado. Informe outro número.");
+      return;
+    }
 
     const { error } = await supabase
       .from("projects")
       .insert({
+        project_number: numeroProjeto,
         request_date: data,
         requester: solicitante,
         client_id: cliente,
@@ -62,7 +88,11 @@ export default function NovoProjetoPage() {
     setSalvando(false);
 
     if (error) {
-      setErro("Erro ao salvar projeto: " + error.message);
+      if (error.code === "23505") {
+        setErro("Este número de projeto já está cadastrado.");
+      } else {
+        setErro("Erro ao salvar projeto: " + error.message);
+      }
       return;
     }
 
@@ -84,6 +114,31 @@ export default function NovoProjetoPage() {
         onSubmit={salvarProjeto}
         className="bg-white border rounded-lg p-6 space-y-5"
       >
+        <div>
+          <label className="block font-medium mb-1">
+            Número do Projeto *
+          </label>
+
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            minLength={6}
+            required
+            value={numeroProjeto}
+            onChange={(e) =>
+              setNumeroProjeto(e.target.value.replace(/\D/g, "").slice(0, 6))
+            }
+            className="w-full border rounded-md p-2"
+            placeholder="Ex.: 001234"
+          />
+
+          <p className="text-xs text-gray-500 mt-1">
+            Informe exatamente 6 números. Não são permitidas duplicidades.
+          </p>
+        </div>
+
         <div>
           <label className="block font-medium mb-1">
             Data da solicitação *
@@ -208,3 +263,4 @@ export default function NovoProjetoPage() {
     </main>
   );
 }
+
