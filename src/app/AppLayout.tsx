@@ -24,12 +24,11 @@ export default function AppLayout({
     return <>{children}</>;
   }
 
-  const menuItems = [
-    { name: "Dashboard", href: "/", icon: LayoutDashboard },
-    { name: "Projetos", href: "/projetos", icon: FolderKanban },
-    { name: "Enlaces", href: "/enlaces", icon: Radio },
-    { name: "Sites", href: "/sites", icon: MapPin },
+   const menuItems = [
     { name: "Clientes", href: "/clientes", icon: Building2 },
+    { name: "Projetos", href: "/projetos", icon: FolderKanban },
+    { name: "Sites", href: "/sites", icon: MapPin },
+    { name: "Enlaces", href: "/enlaces", icon: Radio },
   ];
 
   return (
