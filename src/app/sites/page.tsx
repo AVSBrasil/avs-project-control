@@ -18,7 +18,45 @@ type Site = {
   observation: string | null;
 };
 
+type FormData = {
+  name: string;
+  latitudeDegrees: string;
+  latitudeMinutes: string;
+  latitudeSeconds: string;
+  latitudeDirection: string;
+  longitudeDegrees: string;
+  longitudeMinutes: string;
+  longitudeSeconds: string;
+  longitudeDirection: string;
+  state: string;
+  tower_height: string;
+  address: string;
+  address_number: string;
+  neighborhood: string;
+  city: string;
+  observation: string;
+};
+
 const supabase = createClient();
+
+const emptyForm: FormData = {
+  name: "",
+  latitudeDegrees: "",
+  latitudeMinutes: "",
+  latitudeSeconds: "",
+  latitudeDirection: "S",
+  longitudeDegrees: "",
+  longitudeMinutes: "",
+  longitudeSeconds: "",
+  longitudeDirection: "W",
+  state: "",
+  tower_height: "",
+  address: "",
+  address_number: "",
+  neighborhood: "",
+  city: "",
+  observation: "",
+};
 
 function calculateDistance(
   lat1: number,
@@ -41,22 +79,79 @@ function calculateDistance(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-const emptyForm = {
-  name: "",
-  latitude: "",
-  longitude: "",
-  state: "",
-  tower_height: "",
-  address: "",
-  address_number: "",
-  neighborhood: "",
-  city: "",
-  observation: "",
-};
+// Converte graus decimais para graus, minutos e segundos.
+function decimalToDMS(value: number) {
+  const absolute = Math.abs(value);
+  const degrees = Math.floor(absolute);
+  const minutesValue = (absolute - degrees) * 60;
+  const minutes = Math.floor(minutesValue);
+  const seconds = ((minutesValue - minutes) * 60).toFixed(3);
+
+  return {
+    degrees: String(degrees),
+    minutes: String(minutes),
+    seconds,
+  };
+}
+
+// Converte graus, minutos e segundos para decimal.
+function dmsToDecimal(
+  degreesText: string,
+  minutesText: string,
+  secondsText: string,
+  direction: string,
+  maxDegrees: number
+): number | null {
+  if (
+    degreesText.trim() === "" ||
+    minutesText.trim() === "" ||
+    secondsText.trim() === ""
+  ) {
+    return null;
+  }
+
+  const degrees = Number(degreesText);
+  const minutes = Number(minutesText);
+  const seconds = Number(secondsText.replace(",", "."));
+
+  if (
+    !Number.isInteger(degrees) ||
+    !Number.isInteger(minutes) ||
+    !Number.isFinite(seconds) ||
+    degrees < 0 ||
+    degrees > maxDegrees ||
+    minutes < 0 ||
+    minutes >= 60 ||
+    seconds < 0 ||
+    seconds >= 60
+  ) {
+    return null;
+  }
+
+  if (degrees === maxDegrees && (minutes !== 0 || seconds !== 0)) {
+    return null;
+  }
+
+  const decimal = degrees + minutes / 60 + seconds / 3600;
+
+  return direction === "S" || direction === "W"
+    ? -decimal
+    : decimal;
+}
+
+function formatDMS(value: number, isLatitude: boolean) {
+  const dms = decimalToDMS(value);
+
+  const direction = isLatitude
+    ? value < 0 ? "S" : "N"
+    : value < 0 ? "W" : "E";
+
+  return `${dms.degrees.padStart(isLatitude ? 2 : 3, "0")}° ${dms.minutes.padStart(2, "0")}' ${dms.seconds.padStart(6, "0")}" ${direction}`;
+}
 
 export default function SitesPage() {
   const [sites, setSites] = useState<Site[]>([]);
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState<FormData>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -84,17 +179,29 @@ export default function SitesPage() {
     loadSites();
   }, []);
 
-  function update(field: string, value: string) {
+  function update(field: keyof FormData, value: string) {
     setForm((prev) => ({ ...prev, [field]: value }));
   }
 
   function editSite(site: Site) {
+    const latitude = decimalToDMS(site.latitude);
+    const longitude = decimalToDMS(site.longitude);
+
     setEditingId(site.id);
 
     setForm({
       name: site.name || "",
-      latitude: String(site.latitude ?? ""),
-      longitude: String(site.longitude ?? ""),
+
+      latitudeDegrees: latitude.degrees,
+      latitudeMinutes: latitude.minutes,
+      latitudeSeconds: latitude.seconds,
+      latitudeDirection: site.latitude < 0 ? "S" : "N",
+
+      longitudeDegrees: longitude.degrees,
+      longitudeMinutes: longitude.minutes,
+      longitudeSeconds: longitude.seconds,
+      longitudeDirection: site.longitude < 0 ? "W" : "E",
+
       state: site.state || "",
       tower_height:
         site.tower_height == null ? "" : String(site.tower_height),
@@ -106,7 +213,6 @@ export default function SitesPage() {
     });
 
     setMessage("");
-
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -149,7 +255,6 @@ export default function SitesPage() {
       }
 
       setMessage(`Site "${site.name}" excluído com sucesso!`);
-
       await loadSites();
     }
 
@@ -162,20 +267,31 @@ export default function SitesPage() {
     setSaving(true);
     setMessage("");
 
-    const latitude = Number(form.latitude);
-    const longitude = Number(form.longitude);
+    const latitude = dmsToDecimal(
+      form.latitudeDegrees,
+      form.latitudeMinutes,
+      form.latitudeSeconds,
+      form.latitudeDirection,
+      90
+    );
+
+    const longitude = dmsToDecimal(
+      form.longitudeDegrees,
+      form.longitudeMinutes,
+      form.longitudeSeconds,
+      form.longitudeDirection,
+      180
+    );
 
     if (
       !form.name.trim() ||
       !form.state.trim() ||
-      !Number.isFinite(latitude) ||
-      !Number.isFinite(longitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180
+      latitude === null ||
+      longitude === null
     ) {
-      setMessage("Preencha os campos obrigatórios com valores válidos.");
+      setMessage(
+        "Preencha nome, estado e coordenadas válidas em graus, minutos e segundos."
+      );
       setSaving(false);
       return;
     }
@@ -272,30 +388,137 @@ export default function SitesPage() {
 
       setEditingId(null);
       setForm(emptyForm);
-
       await loadSites();
     }
 
     setSaving(false);
   }
 
-  const fields = [
-    ["name", "Nome do site *"],
-    ["latitude", "Latitude *"],
-    ["longitude", "Longitude *"],
-    ["state", "Estado (UF) *"],
-    ["tower_height", "Altura da torre (m)"],
-    ["address", "Endereço"],
-    ["address_number", "Número"],
-    ["neighborhood", "Bairro"],
-    ["city", "Cidade"],
+  const fields: {
+    field: keyof FormData;
+    label: string;
+    type?: string;
+  }[] = [
+    { field: "name", label: "Nome do site *" },
+    { field: "state", label: "Estado (UF) *" },
+    { field: "tower_height", label: "Altura da torre (m)", type: "number" },
+    { field: "address", label: "Endereço" },
+    { field: "address_number", label: "Número" },
+    { field: "neighborhood", label: "Bairro" },
+    { field: "city", label: "Cidade" },
   ];
+
+  const inputStyle: React.CSSProperties = {
+    display: "block",
+    width: "100%",
+    padding: 12,
+    marginTop: 6,
+    border: "1px solid #cbd5e1",
+    borderRadius: 7,
+    background: "white",
+    color: "#172033",
+  };
+
+  function CoordinateInput({
+    title,
+    degreesField,
+    minutesField,
+    secondsField,
+    directionField,
+    directions,
+  }: {
+    title: string;
+    degreesField: keyof FormData;
+    minutesField: keyof FormData;
+    secondsField: keyof FormData;
+    directionField: keyof FormData;
+    directions: { label: string; value: string }[];
+  }) {
+    return (
+      <div
+        style={{
+          padding: 18,
+          border: "1px solid #dbe3ed",
+          borderRadius: 10,
+          background: "#f8fafc",
+        }}
+      >
+        <label style={{ fontWeight: 700, color: "#123b65" }}>
+          {title} *
+        </label>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+            gap: 8,
+            marginTop: 10,
+          }}
+        >
+          <label>
+            <span style={{ fontSize: 12, color: "#64748b" }}>Graus (°)</span>
+            <input
+              required
+              type="number"
+              min="0"
+              step="1"
+              value={form[degreesField]}
+              onChange={(e) => update(degreesField, e.target.value)}
+              style={inputStyle}
+            />
+          </label>
+
+          <label>
+            <span style={{ fontSize: 12, color: "#64748b" }}>Minutos (')</span>
+            <input
+              required
+              type="number"
+              min="0"
+              max="59"
+              step="1"
+              value={form[minutesField]}
+              onChange={(e) => update(minutesField, e.target.value)}
+              style={inputStyle}
+            />
+          </label>
+
+          <label>
+            <span style={{ fontSize: 12, color: "#64748b" }}>Segundos (")</span>
+            <input
+              required
+              type="text"
+              inputMode="decimal"
+              placeholder="00,000"
+              value={form[secondsField]}
+              onChange={(e) => update(secondsField, e.target.value)}
+              style={inputStyle}
+            />
+          </label>
+
+          <label>
+            <span style={{ fontSize: 12, color: "#64748b" }}>Direção</span>
+            <select
+              value={form[directionField]}
+              onChange={(e) => update(directionField, e.target.value)}
+              style={inputStyle}
+            >
+              {directions.map((direction) => (
+                <option key={direction.value} value={direction.value}>
+                  {direction.value}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <main
       style={{
         padding: 35,
-        maxWidth: 1100,
+        maxWidth: 1200,
         margin: "auto",
       }}
     >
@@ -320,32 +543,54 @@ export default function SitesPage() {
             marginTop: 20,
           }}
         >
-          {fields.map(([field, label]) => (
+          {fields.map(({ field, label, type }) => (
             <label key={field}>
               {label}
               <input
                 required={label.includes("*")}
-                value={form[field as keyof typeof form]}
+                value={form[field]}
                 onChange={(e) => update(field, e.target.value)}
-                type={
-                  field === "latitude" ||
-                  field === "longitude" ||
-                  field === "tower_height"
-                    ? "number"
-                    : "text"
-                }
-                step="any"
-                style={{
-                  display: "block",
-                  width: "100%",
-                  padding: 12,
-                  marginTop: 6,
-                  border: "1px solid #cbd5e1",
-                  borderRadius: 7,
-                }}
+                type={type || "text"}
+                step={type === "number" ? "any" : undefined}
+                style={inputStyle}
               />
             </label>
           ))}
+        </div>
+
+        <h3 style={{ color: "#123b65", marginTop: 28, marginBottom: 12 }}>
+          Coordenadas geográficas
+        </h3>
+
+        <p style={{ fontSize: 13, color: "#64748b", marginBottom: 15 }}>
+          Informe as coordenadas em graus, minutos e segundos (GMS).
+          Utilize segundos com até três casas decimais.
+        </p>
+
+        <div style={{ display: "grid", gap: 15 }}>
+          <CoordinateInput
+            title="Latitude"
+            degreesField="latitudeDegrees"
+            minutesField="latitudeMinutes"
+            secondsField="latitudeSeconds"
+            directionField="latitudeDirection"
+            directions={[
+              { label: "Sul (S)", value: "S" },
+              { label: "Norte (N)", value: "N" },
+            ]}
+          />
+
+          <CoordinateInput
+            title="Longitude"
+            degreesField="longitudeDegrees"
+            minutesField="longitudeMinutes"
+            secondsField="longitudeSeconds"
+            directionField="longitudeDirection"
+            directions={[
+              { label: "Oeste (W)", value: "W" },
+              { label: "Leste (E)", value: "E" },
+            ]}
+          />
         </div>
 
         <label style={{ display: "block", marginTop: 20 }}>
@@ -354,17 +599,25 @@ export default function SitesPage() {
             value={form.observation}
             onChange={(e) => update("observation", e.target.value)}
             style={{
-              display: "block",
-              width: "100%",
-              padding: 12,
-              marginTop: 6,
+              ...inputStyle,
               minHeight: 90,
             }}
           />
         </label>
 
         {message && (
-          <p style={{ marginTop: 15, fontWeight: 600 }}>
+          <p
+            style={{
+              marginTop: 15,
+              fontWeight: 600,
+              color: message.startsWith("ATENÇÃO") ||
+                message.startsWith("Erro") ||
+                message.startsWith("Já existe") ||
+                message.startsWith("Não foi")
+                ? "#b91c1c"
+                : "#15803d",
+            }}
+          >
             {message}
           </p>
         )}
@@ -372,6 +625,7 @@ export default function SitesPage() {
         <div
           style={{
             display: "flex",
+            flexWrap: "wrap",
             gap: 12,
             marginTop: 22,
           }}
@@ -452,8 +706,8 @@ export default function SitesPage() {
                   "Nome",
                   "Cidade",
                   "UF",
-                  "Latitude",
-                  "Longitude",
+                  "Latitude (GMS)",
+                  "Longitude (GMS)",
                   "Torre (m)",
                   "Ações",
                 ].map((heading) => (
@@ -485,12 +739,12 @@ export default function SitesPage() {
                     {site.state}
                   </td>
 
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
-                    {site.latitude}
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" }}>
+                    {formatDMS(Number(site.latitude), true)}
                   </td>
 
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
-                    {site.longitude}
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" }}>
+                    {formatDMS(Number(site.longitude), false)}
                   </td>
 
                   <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
@@ -549,3 +803,4 @@ export default function SitesPage() {
     </main>
   );
 }
+
