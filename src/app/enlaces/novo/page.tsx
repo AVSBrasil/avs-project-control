@@ -25,11 +25,13 @@ export default function NovoEnlacePage() {
   useEffect(() => {
     async function loadData() {
       const [projectResult, siteResult] = await Promise.all([
-        supabase.from("projects")
+        supabase
+          .from("projects")
           .select("id, requester, state, status")
           .order("created_at", { ascending: false }),
 
-        supabase.from("sites")
+        supabase
+          .from("sites")
           .select("id, name, state")
           .order("name")
       ]);
@@ -51,17 +53,53 @@ export default function NovoEnlacePage() {
     loadData();
   }, []);
 
+  // Identifica o projeto selecionado
+  const selectedProject = projects.find(
+    p => p.id === projectId
+  );
+
+  // Identifica o estado do projeto
+  const projectState = selectedProject?.state
+    ?.trim()
+    .toUpperCase();
+
+  // Exibe somente sites do mesmo estado do projeto
+  const filteredSites = projectState
+    ? sites.filter(
+        s =>
+          s.state?.trim().toUpperCase() === projectState
+      )
+    : [];
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
 
     if (!projectId || !name.trim() || !siteA || !siteB) {
-      setError("Preencha o projeto, identificação e os dois sites.");
+      setError(
+        "Preencha o projeto, identificação e os dois sites."
+      );
       return;
     }
 
     if (siteA === siteB) {
       setError("O Site A e o Site B devem ser diferentes.");
+      return;
+    }
+
+    // Validação adicional do estado dos sites
+    const selectedSiteA = filteredSites.find(
+      s => s.id === siteA
+    );
+
+    const selectedSiteB = filteredSites.find(
+      s => s.id === siteB
+    );
+
+    if (!selectedSiteA || !selectedSiteB) {
+      setError(
+        "Os dois sites devem pertencer ao mesmo estado do projeto."
+      );
       return;
     }
 
@@ -94,30 +132,45 @@ export default function NovoEnlacePage() {
     border: "1px solid #cbd5e1",
     borderRadius: 8,
     marginTop: 6,
+    marginBottom: 16,
     background: "white",
     color: "#1e293b"
   };
 
   if (loading) {
-    return <main style={{ padding: 35 }}>Carregando projetos e sites...</main>;
+    return (
+      <main style={{ padding: 35 }}>
+        Carregando projetos e sites...
+      </main>
+    );
   }
 
   return (
     <main style={{ padding: 35, maxWidth: 800 }}>
-      <h1>Novo Enlace</h1>
+      <h1 style={{ fontSize: 28, fontWeight: "bold" }}>
+        Novo Enlace
+      </h1>
+
       <p style={{ color: "#64748b", marginBottom: 25 }}>
         Cadastro de enlace de rádio do projeto.
       </p>
 
       <form onSubmit={handleSubmit}>
         <label>Projeto *</label>
+
         <select
           style={inputStyle}
           value={projectId}
-          onChange={e => setProjectId(e.target.value)}
+          onChange={e => {
+            setProjectId(e.target.value);
+            setSiteA("");
+            setSiteB("");
+            setError("");
+          }}
           required
         >
           <option value="">Selecione o projeto</option>
+
           {projects.map(p => (
             <option key={p.id} value={p.id}>
               {p.requester || "Projeto"} - {p.state || ""}
@@ -125,7 +178,19 @@ export default function NovoEnlacePage() {
           ))}
         </select>
 
+        {selectedProject && (
+          <p style={{
+            color: "#2563eb",
+            fontSize: 13,
+            marginTop: -8,
+            marginBottom: 18
+          }}>
+            Estado selecionado: <strong>{projectState}</strong>
+          </p>
+        )}
+
         <label>Identificação do enlace *</label>
+
         <input
           style={inputStyle}
           value={name}
@@ -135,14 +200,26 @@ export default function NovoEnlacePage() {
         />
 
         <label>Site A *</label>
+
         <select
           style={inputStyle}
           value={siteA}
-          onChange={e => setSiteA(e.target.value)}
+          onChange={e => {
+            setSiteA(e.target.value);
+            setSiteB("");
+          }}
           required
+          disabled={!projectId || filteredSites.length === 0}
         >
-          <option value="">Selecione o Site A</option>
-          {sites.map(s => (
+          <option value="">
+            {!projectId
+              ? "Selecione primeiro o projeto"
+              : filteredSites.length === 0
+                ? "Nenhum site cadastrado neste estado"
+                : "Selecione o Site A"}
+          </option>
+
+          {filteredSites.map(s => (
             <option key={s.id} value={s.id}>
               {s.name} - {s.state}
             </option>
@@ -150,21 +227,31 @@ export default function NovoEnlacePage() {
         </select>
 
         <label>Site B *</label>
+
         <select
           style={inputStyle}
           value={siteB}
           onChange={e => setSiteB(e.target.value)}
           required
+          disabled={!siteA}
         >
-          <option value="">Selecione o Site B</option>
-          {sites.filter(s => s.id !== siteA).map(s => (
-            <option key={s.id} value={s.id}>
-              {s.name} - {s.state}
-            </option>
-          ))}
+          <option value="">
+            {siteA
+              ? "Selecione o Site B"
+              : "Selecione primeiro o Site A"}
+          </option>
+
+          {filteredSites
+            .filter(s => s.id !== siteA)
+            .map(s => (
+              <option key={s.id} value={s.id}>
+                {s.name} - {s.state}
+              </option>
+            ))}
         </select>
 
         <label>Distância (km)</label>
+
         <input
           type="number"
           step="0.01"
@@ -176,6 +263,7 @@ export default function NovoEnlacePage() {
         />
 
         <label>Status</label>
+
         <select
           style={inputStyle}
           value={status}
@@ -189,6 +277,7 @@ export default function NovoEnlacePage() {
         </select>
 
         <label>Observações</label>
+
         <textarea
           style={{ ...inputStyle, minHeight: 100 }}
           value={observation}
@@ -196,7 +285,13 @@ export default function NovoEnlacePage() {
         />
 
         {error && (
-          <p style={{ color: "#dc2626", marginTop: 15 }}>{error}</p>
+          <p style={{
+            color: "#dc2626",
+            marginTop: 15,
+            marginBottom: 15
+          }}>
+            {error}
+          </p>
         )}
 
         <button
@@ -209,7 +304,7 @@ export default function NovoEnlacePage() {
             color: "white",
             border: 0,
             borderRadius: 8,
-            cursor: "pointer"
+            cursor: saving ? "not-allowed" : "pointer"
           }}
         >
           {saving ? "Salvando..." : "Salvar Enlace"}
