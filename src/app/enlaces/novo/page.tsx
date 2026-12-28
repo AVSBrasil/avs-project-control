@@ -5,11 +5,24 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
+type Project = {
+  id: string;
+  requester: string | null;
+  state: string | null;
+  status: string | null;
+};
+
+type Site = {
+  id: string;
+  name: string;
+  state: string | null;
+};
+
 export default function NovoEnlacePage() {
   const router = useRouter();
 
-  const [projects, setProjects] = useState<any[]>([]);
-  const [sites, setSites] = useState<any[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [sites, setSites] = useState<Site[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [sitesLoading, setSitesLoading] = useState(false);
@@ -49,21 +62,11 @@ export default function NovoEnlacePage() {
     p => String(p.id) === String(projectId)
   );
 
-<p style={{ color: "red", fontWeight: "bold" }}>
-  TESTE - Projeto selecionado: {projectId || "NENHUM"}
-</p>
-
-<p style={{ color: "red", fontWeight: "bold" }}>
-  TESTE - Estado: {selectedProject?.state || "NÃO IDENTIFICADO"}
-</p>
-
-
-  
   const projectState = String(
     selectedProject?.state || ""
   ).trim().toUpperCase();
 
-  // Carrega os sites e filtra pelo estado do projeto
+  // Carrega os sites
   useEffect(() => {
     let cancelled = false;
 
@@ -90,7 +93,6 @@ export default function NovoEnlacePage() {
         setError("Erro ao carregar sites: " + error.message);
         setSites([]);
       } else {
-        // Normaliza os estados antes de comparar
         const filteredSites = (data || []).filter(site => {
           const siteState = String(
             site.state || ""
@@ -113,7 +115,8 @@ export default function NovoEnlacePage() {
     };
   }, [projectState]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  // Salva o enlace
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
@@ -177,7 +180,7 @@ export default function NovoEnlacePage() {
     router.refresh();
   }
 
-  const inputStyle = {
+  const inputStyle: React.CSSProperties = {
     width: "100%",
     padding: 12,
     border: "1px solid #cbd5e1",
@@ -198,6 +201,7 @@ export default function NovoEnlacePage() {
 
   return (
     <main style={{ padding: 35, maxWidth: 800 }}>
+
       <h1 style={{ fontSize: 28, fontWeight: "bold" }}>
         Novo Enlace
       </h1>
@@ -206,7 +210,25 @@ export default function NovoEnlacePage() {
         Cadastro de enlace de rádio do projeto.
       </p>
 
+      {/* Diagnóstico temporário */}
+      <div style={{
+        padding: 12,
+        background: "#fff7ed",
+        border: "1px solid #fed7aa",
+        borderRadius: 8,
+        marginBottom: 20
+      }}>
+        <p style={{ color: "#c2410c", fontWeight: "bold" }}>
+          TESTE - Projeto selecionado: {projectId || "NENHUM"}
+        </p>
+
+        <p style={{ color: "#c2410c", fontWeight: "bold" }}>
+          TESTE - Estado: {selectedProject?.state || "NÃO IDENTIFICADO"}
+        </p>
+      </div>
+
       <form onSubmit={handleSubmit}>
+
         <label>Projeto *</label>
 
         <select
@@ -375,8 +397,8 @@ export default function NovoEnlacePage() {
         >
           Cancelar
         </button>
+
       </form>
     </main>
   );
 }
-
