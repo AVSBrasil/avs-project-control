@@ -53,7 +53,7 @@ export default function NovoEnlacePage() {
     selectedProject?.state || ""
   ).trim().toUpperCase();
 
-  // Busca somente sites do estado do projeto
+  // Carrega os sites e filtra pelo estado do projeto
   useEffect(() => {
     let cancelled = false;
 
@@ -72,7 +72,6 @@ export default function NovoEnlacePage() {
       const { data, error } = await supabase
         .from("sites")
         .select("id, name, state")
-        .eq("state", projectState)
         .order("name");
 
       if (cancelled) return;
@@ -81,7 +80,16 @@ export default function NovoEnlacePage() {
         setError("Erro ao carregar sites: " + error.message);
         setSites([]);
       } else {
-        setSites(data || []);
+        // Normaliza os estados antes de comparar
+        const filteredSites = (data || []).filter(site => {
+          const siteState = String(
+            site.state || ""
+          ).trim().toUpperCase();
+
+          return siteState === projectState;
+        });
+
+        setSites(filteredSites);
         setError("");
       }
 
@@ -127,8 +135,8 @@ export default function NovoEnlacePage() {
     if (
       !selectedSiteA ||
       !selectedSiteB ||
-      selectedSiteA.state?.trim().toUpperCase() !== projectState ||
-      selectedSiteB.state?.trim().toUpperCase() !== projectState
+      String(selectedSiteA.state || "").trim().toUpperCase() !== projectState ||
+      String(selectedSiteB.state || "").trim().toUpperCase() !== projectState
     ) {
       setError(
         "Os dois sites devem pertencer ao estado do projeto."
@@ -361,3 +369,4 @@ export default function NovoEnlacePage() {
     </main>
   );
 }
+
