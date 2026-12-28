@@ -1,5 +1,4 @@
 
-
 import {
   FolderKanban,
   Radio,
@@ -8,24 +7,50 @@ import {
 } from "lucide-react";
 
 import Link from "next/link";
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 
 export const dynamic = "force-dynamic";
 
 export default async function Dashboard() {
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
   const tables = [
-    { name: "Projetos", table: "projects", href: "/projetos", icon: FolderKanban },
-    { name: "Enlaces", table: "links", href: "/enlaces", icon: Radio },
-    { name: "Sites", table: "sites", href: "/sites", icon: MapPin },
-    { name: "Colaboradores", table: "employees", href: "/colaboradores", icon: Users },
+    {
+      name: "Projetos",
+      table: "projects",
+      href: "/projetos",
+      icon: FolderKanban,
+    },
+    {
+      name: "Enlaces",
+      table: "links",
+      href: "/enlaces",
+      icon: Radio,
+    },
+    {
+      name: "Sites",
+      table: "sites",
+      href: "/sites",
+      icon: MapPin,
+    },
+    {
+      name: "Colaboradores",
+      table: "employees",
+      href: "/colaboradores",
+      icon: Users,
+    },
   ];
 
   const results = await Promise.all(
     tables.map((item) =>
-      supabase.from(item.table).select("*", {
-        count: "exact",
-        head: true,
-      })
+      supabase
+        .from(item.table)
+        .select("*", { count: "exact", head: true })
     )
   );
 
@@ -45,6 +70,18 @@ export default async function Dashboard() {
         </p>
       </section>
 
+      {authError && (
+        <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-red-700">
+          Erro de autenticação: {authError.message}
+        </div>
+      )}
+
+      {!user && (
+        <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-red-700">
+          Usuário não autenticado. Faça login novamente.
+        </div>
+      )}
+
       <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
         {tables.map((item, index) => {
           const Icon = item.icon;
@@ -63,14 +100,22 @@ export default async function Dashboard() {
               </p>
 
               <h2 className="mt-2 text-4xl font-bold text-slate-800">
-                {result.error ? "Erro" : result.count ?? 0}
+                {result.error
+                  ? "Erro"
+                  : result.count ?? 0}
               </h2>
 
-              <p className="mt-2 text-sm text-slate-400">
-                {result.error
-                  ? result.error.message
-                  : "Registros cadastrados"}
-              </p>
+              {result.error && (
+                <p className="mt-2 text-sm text-red-600">
+                  {result.error.message}
+                </p>
+              )}
+
+              {!result.error && (
+                <p className="mt-2 text-sm text-slate-400">
+                  Registros cadastrados
+                </p>
+              )}
             </Link>
           );
         })}
@@ -78,4 +123,3 @@ export default async function Dashboard() {
     </main>
   );
 }
-
