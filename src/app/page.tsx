@@ -1,15 +1,81 @@
 
+
+import {
+  FolderKanban,
+  Radio,
+  MapPin,
+  Users,
+} from "lucide-react";
+
+import Link from "next/link";
+import { supabase } from "@/lib/supabase";
+
 export const dynamic = "force-dynamic";
 
-export default function Dashboard() {
+export default async function Dashboard() {
+  const tables = [
+    { name: "Projetos", table: "projects", href: "/projetos", icon: FolderKanban },
+    { name: "Enlaces", table: "links", href: "/enlaces", icon: Radio },
+    { name: "Sites", table: "sites", href: "/sites", icon: MapPin },
+    { name: "Colaboradores", table: "employees", href: "/colaboradores", icon: Users },
+  ];
+
+  const results = await Promise.all(
+    tables.map((item) =>
+      supabase.from(item.table).select("*", {
+        count: "exact",
+        head: true,
+      })
+    )
+  );
+
   return (
-    <main className="p-8">
-      <h1 className="text-3xl font-bold text-slate-800">
-        Dashboard
-      </h1>
-      <p className="mt-4 text-slate-500">
-        AVS Project Control
-      </p>
+    <main className="space-y-8">
+      <section>
+        <p className="text-sm font-semibold text-blue-600">
+          PAINEL DE CONTROLE
+        </p>
+
+        <h1 className="mt-2 text-3xl font-bold text-slate-800">
+          Dashboard
+        </h1>
+
+        <p className="mt-2 text-slate-500">
+          Visão geral dos projetos e operações da AVS Networks Brasil.
+        </p>
+      </section>
+
+      <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+        {tables.map((item, index) => {
+          const Icon = item.icon;
+          const result = results[index];
+
+          return (
+            <Link
+              key={item.table}
+              href={item.href}
+              className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm hover:shadow-md"
+            >
+              <Icon size={28} className="text-blue-600" />
+
+              <p className="mt-5 text-sm text-slate-500">
+                {item.name}
+              </p>
+
+              <h2 className="mt-2 text-4xl font-bold text-slate-800">
+                {result.error ? "Erro" : result.count ?? 0}
+              </h2>
+
+              <p className="mt-2 text-sm text-slate-400">
+                {result.error
+                  ? result.error.message
+                  : "Registros cadastrados"}
+              </p>
+            </Link>
+          );
+        })}
+      </section>
     </main>
   );
 }
+
