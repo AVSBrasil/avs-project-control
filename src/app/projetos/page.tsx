@@ -81,7 +81,7 @@ export default async function ProjetosPage() {
                     </td>
 
                     <td className="p-3">
-                      {projeto.clients?.name || "Não informado"}
+                      {projeto.clients?.[0]?.name || "Não informado"}
                     </td>
 
                     <td className="p-3">
