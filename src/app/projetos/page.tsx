@@ -102,10 +102,15 @@ export default async function ProjetosPage() {
                     >
 
                       <td className="p-3 font-bold text-blue-700">
-                        {projeto.project_number != null
-                          ? String(projeto.project_number).padStart(6, "0")
-                          : "-"}
-                      </td>
+  <Link
+    href={`/projetos/${projeto.id}`}
+    className="hover:underline cursor-pointer"
+  >
+    {projeto.project_number != null
+      ? String(projeto.project_number).padStart(6, "0")
+      : "Abrir projeto"}
+  </Link>
+</td>
 
                       <td className="p-3 font-medium">
                         {projeto.requester || "-"}
