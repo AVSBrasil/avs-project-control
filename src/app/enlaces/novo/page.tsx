@@ -49,6 +49,16 @@ export default function NovoEnlacePage() {
     p => String(p.id) === String(projectId)
   );
 
+<p style={{ color: "red", fontWeight: "bold" }}>
+  TESTE - Projeto selecionado: {projectId || "NENHUM"}
+</p>
+
+<p style={{ color: "red", fontWeight: "bold" }}>
+  TESTE - Estado: {selectedProject?.state || "NÃO IDENTIFICADO"}
+</p>
+
+
+  
   const projectState = String(
     selectedProject?.state || ""
   ).trim().toUpperCase();
