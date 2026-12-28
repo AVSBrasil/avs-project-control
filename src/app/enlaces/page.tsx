@@ -42,6 +42,10 @@ const emptyForm = {
   observation: "",
 };
 
+function normalizeState(state?: string | null) {
+  return (state || "").trim().toUpperCase();
+}
+
 function calculateDistance(
   lat1: number,
   lon1: number,
@@ -125,6 +129,22 @@ export default function EnlacesPage() {
     }));
   }
 
+  // Projeto selecionado
+  const selectedProject = projects.find(
+    (project) => project.id === form.project_id
+  );
+
+  // Estado do projeto selecionado
+  const projectState = normalizeState(selectedProject?.state);
+
+  // Sites disponíveis somente no estado do projeto
+  const filteredSites = selectedProject && projectState
+    ? sites.filter(
+        (site) => normalizeState(site.state) === projectState
+      )
+    : [];
+
+  // Sites selecionados
   const selectedSiteA = sites.find(
     (site) => site.id === form.site_a_id
   );
@@ -160,6 +180,12 @@ export default function EnlacesPage() {
       return;
     }
 
+    if (!selectedProject || !projectState) {
+      setMessage("O projeto selecionado não possui um estado válido.");
+      setSaving(false);
+      return;
+    }
+
     if (form.site_a_id === form.site_b_id) {
       setMessage("O Site A e o Site B precisam ser diferentes.");
       setSaving(false);
@@ -168,6 +194,19 @@ export default function EnlacesPage() {
 
     if (!selectedSiteA || !selectedSiteB) {
       setMessage("Não foi possível localizar os sites selecionados.");
+      setSaving(false);
+      return;
+    }
+
+    // Validação adicional: os dois sites precisam pertencer
+    // ao mesmo estado do projeto selecionado.
+    if (
+      normalizeState(selectedSiteA.state) !== projectState ||
+      normalizeState(selectedSiteB.state) !== projectState
+    ) {
+      setMessage(
+        "Os sites selecionados precisam pertencer ao estado do projeto."
+      );
       setSaving(false);
       return;
     }
@@ -270,7 +309,15 @@ export default function EnlacesPage() {
             <select
               required
               value={form.project_id}
-              onChange={(e) => update("project_id", e.target.value)}
+              onChange={(e) => {
+                setForm((prev) => ({
+                  ...prev,
+                  project_id: e.target.value,
+                  site_a_id: "",
+                  site_b_id: "",
+                }));
+                setMessage("");
+              }}
               style={{
                 display: "block",
                 width: "100%",
@@ -295,6 +342,7 @@ export default function EnlacesPage() {
             <select
               required
               value={form.site_a_id}
+              disabled={!projectState}
               onChange={(e) => update("site_a_id", e.target.value)}
               style={{
                 display: "block",
@@ -307,7 +355,7 @@ export default function EnlacesPage() {
             >
               <option value="">Selecione o Site A</option>
 
-              {sites.map((site) => (
+              {filteredSites.map((site) => (
                 <option
                   key={site.id}
                   value={site.id}
@@ -324,6 +372,7 @@ export default function EnlacesPage() {
             <select
               required
               value={form.site_b_id}
+              disabled={!projectState}
               onChange={(e) => update("site_b_id", e.target.value)}
               style={{
                 display: "block",
@@ -336,7 +385,7 @@ export default function EnlacesPage() {
             >
               <option value="">Selecione o Site B</option>
 
-              {sites.map((site) => (
+              {filteredSites.map((site) => (
                 <option
                   key={site.id}
                   value={site.id}
@@ -405,6 +454,26 @@ export default function EnlacesPage() {
             />
           </label>
         </div>
+
+        {form.project_id && !projectState && (
+          <p style={{ color: "#dc2626", marginTop: 15 }}>
+            O projeto selecionado não possui estado cadastrado.
+            Cadastre o estado do projeto antes de selecionar os sites.
+          </p>
+        )}
+
+        {projectState && filteredSites.length === 0 && (
+          <p style={{ color: "#b45309", marginTop: 15 }}>
+            Nenhum site cadastrado para o estado {projectState}.
+          </p>
+        )}
+
+        {projectState && filteredSites.length > 0 && (
+          <p style={{ color: "#64748b", marginTop: 15 }}>
+            Estado do projeto: <strong>{projectState}</strong>.
+            {" "}Exibindo {filteredSites.length} site(s) disponível(is).
+          </p>
+        )}
 
         <label style={{ display: "block", marginTop: 20 }}>
           Observações
