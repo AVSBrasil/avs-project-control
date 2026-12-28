@@ -1,15 +1,16 @@
 
 import Link from "next/link";
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 
 export default async function ProjetosPage() {
+  const supabase = await createClient();
+
   const { data: projetos, error } = await supabase
     .from("projects")
     .select(`
       id,
       request_date,
       requester,
-      client_id,
       state,
       status,
       clients (
@@ -72,10 +73,7 @@ export default async function ProjetosPage() {
 
               <tbody>
                 {projetos.map((projeto) => (
-                  <tr
-                    key={projeto.id}
-                    className="border-b hover:bg-gray-50"
-                  >
+                  <tr key={projeto.id} className="border-b hover:bg-gray-50">
                     <td className="p-3 font-medium">
                       {projeto.requester}
                     </td>
@@ -84,9 +82,7 @@ export default async function ProjetosPage() {
                       {projeto.clients?.[0]?.name || "Não informado"}
                     </td>
 
-                    <td className="p-3">
-                      {projeto.state}
-                    </td>
+                    <td className="p-3">{projeto.state}</td>
 
                     <td className="p-3">
                       {projeto.request_date
@@ -98,8 +94,7 @@ export default async function ProjetosPage() {
 
                     <td className="p-3">
                       <span className="px-3 py-1 rounded-full bg-blue-100 text-blue-800">
-                        {statusLabels[projeto.status] ||
-                          projeto.status}
+                        {statusLabels[projeto.status] || projeto.status}
                       </span>
                     </td>
                   </tr>
@@ -112,3 +107,4 @@ export default async function ProjetosPage() {
     </main>
   );
 }
+
