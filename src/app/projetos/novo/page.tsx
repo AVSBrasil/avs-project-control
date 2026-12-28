@@ -56,7 +56,7 @@ export default function NovoProjetoPage() {
         client_id: cliente,
         state: estado,
         observation: observacao || null,
-        status: "Em andamento",
+        status: "Planning",
       });
 
     setSalvando(false);
