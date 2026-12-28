@@ -4,6 +4,7 @@ import {
   Radio,
   MapPin,
   Users,
+  Building2,
 } from "lucide-react";
 
 import Link from "next/link";
@@ -37,6 +38,12 @@ export default async function Dashboard() {
       table: "sites",
       href: "/sites",
       icon: MapPin,
+    },
+    {
+      name: "Clientes",
+      table: "clients",
+      href: "/clientes",
+      icon: Building2,
     },
     {
       name: "Colaboradores",
