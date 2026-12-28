@@ -1,12 +1,27 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase-browser";
+
+type Site = {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  state: string;
+  city: string | null;
+  tower_height: number | null;
+};
 
 const supabase = createClient();
 
 export default function SitesPage() {
+  const [sites, setSites] = useState<Site[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
   const [form, setForm] = useState({
     name: "",
     latitude: "",
@@ -20,8 +35,26 @@ export default function SitesPage() {
     observation: "",
   });
 
-  const [message, setMessage] = useState("");
-  const [loading, setLoading] = useState(false);
+  async function loadSites() {
+    setLoading(true);
+
+    const { data, error } = await supabase
+      .from("sites")
+      .select("*")
+      .order("name", { ascending: true });
+
+    if (error) {
+      setMessage("Erro ao carregar sites: " + error.message);
+    } else {
+      setSites((data || []) as Site[]);
+    }
+
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    loadSites();
+  }, []);
 
   function update(field: string, value: string) {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -29,8 +62,8 @@ export default function SitesPage() {
 
   async function saveSite(e: React.FormEvent) {
     e.preventDefault();
+    setSaving(true);
     setMessage("");
-    setLoading(true);
 
     const { data: existing, error: searchError } = await supabase
       .from("sites")
@@ -38,14 +71,14 @@ export default function SitesPage() {
       .ilike("name", form.name.trim());
 
     if (searchError) {
-      setMessage("Erro ao verificar sites existentes.");
-      setLoading(false);
+      setMessage("Erro ao verificar sites existentes: " + searchError.message);
+      setSaving(false);
       return;
     }
 
     if (existing && existing.length > 0) {
-      setMessage("Já existe um site com esse nome. Verifique o cadastro.");
-      setLoading(false);
+      setMessage("Já existe um site com esse nome.");
+      setSaving(false);
       return;
     }
 
@@ -66,6 +99,7 @@ export default function SitesPage() {
       setMessage("Erro ao cadastrar site: " + error.message);
     } else {
       setMessage("Site cadastrado com sucesso!");
+
       setForm({
         name: "",
         latitude: "",
@@ -78,9 +112,11 @@ export default function SitesPage() {
         city: "",
         observation: "",
       });
+
+      await loadSites();
     }
 
-    setLoading(false);
+    setSaving(false);
   }
 
   const fields = [
@@ -96,7 +132,7 @@ export default function SitesPage() {
   ];
 
   return (
-    <main style={{ padding: 35, maxWidth: 1000, margin: "auto" }}>
+    <main style={{ padding: 35, maxWidth: 1100, margin: "auto" }}>
       <h1 style={{ color: "#123b65" }}>Cadastro de Sites</h1>
       <p>Cadastre os locais utilizados nos enlaces de rádio.</p>
 
@@ -115,8 +151,11 @@ export default function SitesPage() {
                 value={form[field as keyof typeof form]}
                 onChange={(e) => update(field, e.target.value)}
                 type={
-                  field === "latitude" || field === "longitude" ||
-                  field === "tower_height" ? "number" : "text"
+                  field === "latitude" ||
+                  field === "longitude" ||
+                  field === "tower_height"
+                    ? "number"
+                    : "text"
                 }
                 step="any"
                 style={{
@@ -151,7 +190,7 @@ export default function SitesPage() {
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={saving}
           style={{
             marginTop: 22,
             padding: "13px 28px",
@@ -162,9 +201,59 @@ export default function SitesPage() {
             cursor: "pointer"
           }}
         >
-          {loading ? "Salvando..." : "Cadastrar Site"}
+          {saving ? "Salvando..." : "Cadastrar Site"}
         </button>
       </form>
+
+      <hr style={{ margin: "40px 0" }} />
+
+      <h2 style={{ color: "#123b65" }}>Sites cadastrados</h2>
+
+      <button onClick={loadSites} disabled={loading}>
+        {loading ? "Carregando..." : "Atualizar lista"}
+      </button>
+
+      {loading ? (
+        <p>Carregando sites...</p>
+      ) : sites.length === 0 ? (
+        <p>Nenhum site cadastrado.</p>
+      ) : (
+        <div style={{ overflowX: "auto", marginTop: 20 }}>
+          <table style={{
+            width: "100%",
+            borderCollapse: "collapse",
+            textAlign: "left"
+          }}>
+            <thead>
+              <tr>
+                {["Nome", "Cidade", "UF", "Latitude", "Longitude", "Torre (m)"].map(
+                  (heading) => (
+                    <th key={heading} style={{
+                      padding: 12,
+                      borderBottom: "2px solid #cbd5e1"
+                    }}>
+                      {heading}
+                    </th>
+                  )
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {sites.map((site) => (
+                <tr key={site.id}>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.name}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.city || "-"}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.state}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.latitude}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.longitude}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.tower_height ?? "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </main>
   );
 }
+
