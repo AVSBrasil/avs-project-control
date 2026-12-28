@@ -8,6 +8,7 @@ const supabase = createClient();
 
 type Project = {
   id: string;
+  project_number: number | null;
   requester?: string | null;
   state?: string | null;
   status?: string | null;
@@ -79,8 +80,13 @@ export default function EnlacesPage() {
 
     const [projectsResult, sitesResult, linksResult] =
       await Promise.all([
-        supabase.from("projects").select("*"),
+        supabase
+          .from("projects")
+          .select("id, project_number, requester, state, status")
+          .order("created_at", { ascending: false }),
+
         supabase.from("sites").select("*").order("name"),
+
         supabase
           .from("links")
           .select("*")
@@ -88,28 +94,19 @@ export default function EnlacesPage() {
       ]);
 
     if (projectsResult.error) {
-      setMessage(
-        "Erro ao carregar projetos: " +
-          projectsResult.error.message
-      );
+      setMessage("Erro ao carregar projetos: " + projectsResult.error.message);
     } else {
       setProjects((projectsResult.data || []) as Project[]);
     }
 
     if (sitesResult.error) {
-      setMessage(
-        "Erro ao carregar sites: " +
-          sitesResult.error.message
-      );
+      setMessage("Erro ao carregar sites: " + sitesResult.error.message);
     } else {
       setSites((sitesResult.data || []) as Site[]);
     }
 
     if (linksResult.error) {
-      setMessage(
-        "Erro ao carregar enlaces: " +
-          linksResult.error.message
-      );
+      setMessage("Erro ao carregar enlaces: " + linksResult.error.message);
     } else {
       setLinks((linksResult.data || []) as Link[]);
     }
@@ -157,20 +154,14 @@ export default function EnlacesPage() {
     setSaving(true);
     setMessage("");
 
-    if (
-      !form.project_id ||
-      !form.site_a_id ||
-      !form.site_b_id
-    ) {
+    if (!form.project_id || !form.site_a_id || !form.site_b_id) {
       setMessage("Preencha todos os campos obrigatórios.");
       setSaving(false);
       return;
     }
 
     if (form.site_a_id === form.site_b_id) {
-      setMessage(
-        "O Site A e o Site B precisam ser diferentes."
-      );
+      setMessage("O Site A e o Site B precisam ser diferentes.");
       setSaving(false);
       return;
     }
@@ -204,9 +195,7 @@ export default function EnlacesPage() {
       setMessage("Erro ao cadastrar enlace: " + error.message);
     } else {
       setMessage("Enlace cadastrado com sucesso!");
-
       setForm(emptyForm);
-
       await loadData();
     }
 
@@ -214,12 +203,9 @@ export default function EnlacesPage() {
   }
 
   function projectLabel(project: Project) {
-    return [
-      project.requester || "Projeto",
-      project.state || "",
-    ]
-      .filter(Boolean)
-      .join(" - ");
+    return project.project_number != null
+      ? String(project.project_number).padStart(6, "0")
+      : "Projeto sem número";
   }
 
   function siteLabel(site: Site) {
@@ -274,8 +260,7 @@ export default function EnlacesPage() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns:
-              "repeat(auto-fit,minmax(250px,1fr))",
+            gridTemplateColumns: "repeat(auto-fit,minmax(250px,1fr))",
             gap: 18,
             marginTop: 20,
           }}
@@ -285,9 +270,7 @@ export default function EnlacesPage() {
             <select
               required
               value={form.project_id}
-              onChange={(e) =>
-                update("project_id", e.target.value)
-              }
+              onChange={(e) => update("project_id", e.target.value)}
               style={{
                 display: "block",
                 width: "100%",
@@ -312,9 +295,7 @@ export default function EnlacesPage() {
             <select
               required
               value={form.site_a_id}
-              onChange={(e) =>
-                update("site_a_id", e.target.value)
-              }
+              onChange={(e) => update("site_a_id", e.target.value)}
               style={{
                 display: "block",
                 width: "100%",
@@ -343,9 +324,7 @@ export default function EnlacesPage() {
             <select
               required
               value={form.site_b_id}
-              onChange={(e) =>
-                update("site_b_id", e.target.value)
-              }
+              onChange={(e) => update("site_b_id", e.target.value)}
               style={{
                 display: "block",
                 width: "100%",
@@ -391,9 +370,7 @@ export default function EnlacesPage() {
             Status
             <select
               value={form.status}
-              onChange={(e) =>
-                update("status", e.target.value)
-              }
+              onChange={(e) => update("status", e.target.value)}
               style={{
                 display: "block",
                 width: "100%",
@@ -414,11 +391,7 @@ export default function EnlacesPage() {
             Distância calculada (km)
             <input
               readOnly
-              value={
-                distance !== null
-                  ? distance.toFixed(3)
-                  : ""
-              }
+              value={distance !== null ? distance.toFixed(3) : ""}
               placeholder="Selecione os dois sites"
               style={{
                 display: "block",
@@ -437,9 +410,7 @@ export default function EnlacesPage() {
           Observações
           <textarea
             value={form.observation}
-            onChange={(e) =>
-              update("observation", e.target.value)
-            }
+            onChange={(e) => update("observation", e.target.value)}
             style={{
               display: "block",
               width: "100%",
