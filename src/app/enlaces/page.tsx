@@ -35,7 +35,6 @@ type Link = {
 
 const emptyForm = {
   project_id: "",
-  name: "",
   site_a_id: "",
   site_b_id: "",
   status: "Planejado",
@@ -137,6 +136,11 @@ export default function EnlacesPage() {
     (site) => site.id === form.site_b_id
   );
 
+  const generatedName =
+    selectedSiteA && selectedSiteB
+      ? `${selectedSiteA.name} - ${selectedSiteB.name}`
+      : "";
+
   const distance =
     selectedSiteA && selectedSiteB
       ? calculateDistance(
@@ -155,7 +159,6 @@ export default function EnlacesPage() {
 
     if (
       !form.project_id ||
-      !form.name.trim() ||
       !form.site_a_id ||
       !form.site_b_id
     ) {
@@ -172,32 +175,24 @@ export default function EnlacesPage() {
       return;
     }
 
-    const siteA = sites.find(
-      (site) => site.id === form.site_a_id
-    );
-
-    const siteB = sites.find(
-      (site) => site.id === form.site_b_id
-    );
-
-    if (!siteA || !siteB) {
+    if (!selectedSiteA || !selectedSiteB) {
       setMessage("Não foi possível localizar os sites selecionados.");
       setSaving(false);
       return;
     }
 
     const calculatedDistance = calculateDistance(
-      Number(siteA.latitude),
-      Number(siteA.longitude),
-      Number(siteB.latitude),
-      Number(siteB.longitude)
+      Number(selectedSiteA.latitude),
+      Number(selectedSiteA.longitude),
+      Number(selectedSiteB.latitude),
+      Number(selectedSiteB.longitude)
     );
 
     const { error } = await supabase
       .from("links")
       .insert({
         project_id: form.project_id,
-        name: form.name.trim(),
+        name: generatedName,
         site_a_id: form.site_a_id,
         site_b_id: form.site_b_id,
         distance_km: Number(calculatedDistance.toFixed(3)),
@@ -242,7 +237,9 @@ export default function EnlacesPage() {
       (item) => item.id === projectId
     );
 
-    return project ? projectLabel(project) : "Projeto não encontrado";
+    return project
+      ? projectLabel(project)
+      : "Projeto não encontrado";
   }
 
   function getSiteName(siteId: string) {
@@ -311,26 +308,6 @@ export default function EnlacesPage() {
           </label>
 
           <label>
-            Nome do enlace *
-            <input
-              required
-              value={form.name}
-              onChange={(e) =>
-                update("name", e.target.value)
-              }
-              placeholder="Ex.: SITE A - SITE B"
-              style={{
-                display: "block",
-                width: "100%",
-                padding: 12,
-                marginTop: 6,
-                border: "1px solid #cbd5e1",
-                borderRadius: 7,
-              }}
-            />
-          </label>
-
-          <label>
             Site A (Origem) *
             <select
               required
@@ -390,6 +367,24 @@ export default function EnlacesPage() {
                 </option>
               ))}
             </select>
+          </label>
+
+          <label>
+            Nome do enlace (automático)
+            <input
+              readOnly
+              value={generatedName}
+              placeholder="Selecione o Site A e o Site B"
+              style={{
+                display: "block",
+                width: "100%",
+                padding: 12,
+                marginTop: 6,
+                background: "#f1f5f9",
+                border: "1px solid #cbd5e1",
+                borderRadius: 7,
+              }}
+            />
           </label>
 
           <label>
