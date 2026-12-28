@@ -25,6 +25,7 @@ export default function AppLayout({
   }
 
    const menuItems = [
+     { name: "Dashboard", href: "/", icon: LayoutDashboard },
     { name: "Clientes", href: "/clientes", icon: Building2 },
     { name: "Projetos", href: "/projetos", icon: FolderKanban },
     { name: "Sites", href: "/sites", icon: MapPin },
