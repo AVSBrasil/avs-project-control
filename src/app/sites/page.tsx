@@ -60,6 +60,7 @@ export default function SitesPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
 
   async function loadSites() {
@@ -95,9 +96,8 @@ export default function SitesPage() {
       latitude: String(site.latitude ?? ""),
       longitude: String(site.longitude ?? ""),
       state: site.state || "",
-      tower_height: site.tower_height == null
-        ? ""
-        : String(site.tower_height),
+      tower_height:
+        site.tower_height == null ? "" : String(site.tower_height),
       address: site.address || "",
       address_number: site.address_number || "",
       neighborhood: site.neighborhood || "",
@@ -114,6 +114,46 @@ export default function SitesPage() {
     setEditingId(null);
     setForm(emptyForm);
     setMessage("");
+  }
+
+  async function deleteSite(site: Site) {
+    const confirmed = window.confirm(
+      `Tem certeza que deseja excluir o site "${site.name}"?\n\n` +
+      "Essa operação não poderá ser desfeita."
+    );
+
+    if (!confirmed) return;
+
+    setDeletingId(site.id);
+    setMessage("");
+
+    const { error } = await supabase
+      .from("sites")
+      .delete()
+      .eq("id", site.id);
+
+    if (error) {
+      if (error.message.toLowerCase().includes("vinculado")) {
+        setMessage(
+          `Não foi possível excluir "${site.name}". ` +
+          "Este site está vinculado a um ou mais enlaces. " +
+          "Para preservar a integridade dos projetos, a exclusão foi bloqueada."
+        );
+      } else {
+        setMessage("Erro ao excluir site: " + error.message);
+      }
+    } else {
+      if (editingId === site.id) {
+        setEditingId(null);
+        setForm(emptyForm);
+      }
+
+      setMessage(`Site "${site.name}" excluído com sucesso!`);
+
+      await loadSites();
+    }
+
+    setDeletingId(null);
   }
 
   async function saveSite(e: React.FormEvent) {
@@ -252,28 +292,34 @@ export default function SitesPage() {
   ];
 
   return (
-    <main style={{
-      padding: 35,
-      maxWidth: 1100,
-      margin: "auto"
-    }}>
+    <main
+      style={{
+        padding: 35,
+        maxWidth: 1100,
+        margin: "auto",
+      }}
+    >
       <h1 style={{ color: "#123b65" }}>
         Cadastro de Sites
       </h1>
 
-      <p>Cadastre e gerencie os locais utilizados nos enlaces de rádio.</p>
+      <p>
+        Cadastre e gerencie os locais utilizados nos enlaces de rádio.
+      </p>
 
       <h2 style={{ color: "#123b65", marginTop: 30 }}>
         {editingId ? "Editar Site" : "Novo Site"}
       </h2>
 
       <form onSubmit={saveSite}>
-        <div style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit,minmax(250px,1fr))",
-          gap: 18,
-          marginTop: 20
-        }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit,minmax(250px,1fr))",
+            gap: 18,
+            marginTop: 20,
+          }}
+        >
           {fields.map(([field, label]) => (
             <label key={field}>
               {label}
@@ -295,7 +341,7 @@ export default function SitesPage() {
                   padding: 12,
                   marginTop: 6,
                   border: "1px solid #cbd5e1",
-                  borderRadius: 7
+                  borderRadius: 7,
                 }}
               />
             </label>
@@ -312,7 +358,7 @@ export default function SitesPage() {
               width: "100%",
               padding: 12,
               marginTop: 6,
-              minHeight: 90
+              minHeight: 90,
             }}
           />
         </label>
@@ -323,21 +369,23 @@ export default function SitesPage() {
           </p>
         )}
 
-        <div style={{
-          display: "flex",
-          gap: 12,
-          marginTop: 22
-        }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 12,
+            marginTop: 22,
+          }}
+        >
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || deletingId !== null}
             style={{
               padding: "13px 28px",
               background: "#123b65",
               color: "white",
               border: 0,
               borderRadius: 8,
-              cursor: "pointer"
+              cursor: "pointer",
             }}
           >
             {saving
@@ -357,7 +405,7 @@ export default function SitesPage() {
                 color: "white",
                 border: 0,
                 borderRadius: 8,
-                cursor: "pointer"
+                cursor: "pointer",
               }}
             >
               Cancelar edição
@@ -375,11 +423,11 @@ export default function SitesPage() {
       <button
         type="button"
         onClick={loadSites}
-        disabled={loading}
+        disabled={loading || deletingId !== null}
         style={{
           marginTop: 12,
           padding: "10px 18px",
-          cursor: "pointer"
+          cursor: "pointer",
         }}
       >
         {loading ? "Carregando..." : "Atualizar lista"}
@@ -391,11 +439,13 @@ export default function SitesPage() {
         <p>Nenhum site cadastrado.</p>
       ) : (
         <div style={{ overflowX: "auto", marginTop: 20 }}>
-          <table style={{
-            width: "100%",
-            borderCollapse: "collapse",
-            textAlign: "left"
-          }}>
+          <table
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              textAlign: "left",
+            }}
+          >
             <thead>
               <tr>
                 {[
@@ -405,12 +455,15 @@ export default function SitesPage() {
                   "Latitude",
                   "Longitude",
                   "Torre (m)",
-                  "Ações"
+                  "Ações",
                 ].map((heading) => (
-                  <th key={heading} style={{
-                    padding: 12,
-                    borderBottom: "2px solid #cbd5e1"
-                  }}>
+                  <th
+                    key={heading}
+                    style={{
+                      padding: 12,
+                      borderBottom: "2px solid #cbd5e1",
+                    }}
+                  >
                     {heading}
                   </th>
                 ))}
@@ -423,36 +476,69 @@ export default function SitesPage() {
                   <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
                     {site.name}
                   </td>
+
                   <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
                     {site.city || "-"}
                   </td>
+
                   <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
                     {site.state}
                   </td>
+
                   <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
                     {site.latitude}
                   </td>
+
                   <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
                     {site.longitude}
                   </td>
+
                   <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
                     {site.tower_height ?? "-"}
                   </td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
-                    <button
-                      type="button"
-                      onClick={() => editSite(site)}
-                      style={{
-                        padding: "8px 14px",
-                        background: "#2563eb",
-                        color: "white",
-                        border: 0,
-                        borderRadius: 6,
-                        cursor: "pointer"
-                      }}
-                    >
-                      Editar
-                    </button>
+
+                  <td
+                    style={{
+                      padding: 12,
+                      borderBottom: "1px solid #e2e8f0",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => editSite(site)}
+                        disabled={deletingId !== null}
+                        style={{
+                          padding: "8px 14px",
+                          background: "#2563eb",
+                          color: "white",
+                          border: 0,
+                          borderRadius: 6,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Editar
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => deleteSite(site)}
+                        disabled={deletingId !== null}
+                        style={{
+                          padding: "8px 14px",
+                          background: "#dc2626",
+                          color: "white",
+                          border: 0,
+                          borderRadius: 6,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {deletingId === site.id
+                          ? "Excluindo..."
+                          : "Excluir"}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
