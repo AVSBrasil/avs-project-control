@@ -201,7 +201,7 @@ export default function NovoEnlacePage() {
 
         <button
           type="submit"
-          disabled={saving || projects.length === 0 || sites.length < 2}
+          disabled={saving}
           style={{
             marginTop: 25,
             padding: "13px 25px",
