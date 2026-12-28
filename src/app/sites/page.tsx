@@ -2,7 +2,9 @@
 "use client";
 
 import { useState } from "react";
-import { supabase } from "@/lib/supabase-browser";
+import { createClient } from "@/lib/supabase-browser";
+
+const supabase = createClient();
 
 export default function SitesPage() {
   const [form, setForm] = useState({
