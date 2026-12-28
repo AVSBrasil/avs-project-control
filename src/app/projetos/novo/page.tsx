@@ -2,93 +2,122 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase-browser";
 
 export default function NovoProjetoPage() {
-  const [numero, setNumero] = useState("");
+  const router = useRouter();
+  const supabase = createClient();
+
   const [data, setData] = useState("");
   const [solicitante, setSolicitante] = useState("");
   const [cliente, setCliente] = useState("");
   const [estado, setEstado] = useState("");
   const [observacao, setObservacao] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
+
+  async function salvarProjeto(e: React.FormEvent) {
+    e.preventDefault();
+    setErro("");
+    setSalvando(true);
+
+    const { error } = await supabase
+      .from("projects")
+      .insert({
+        request_date: data,
+        requester: solicitante,
+        client_id: cliente,
+        state: estado,
+        observation: observacao || null,
+        status: "Em andamento",
+      });
+
+    setSalvando(false);
+
+    if (error) {
+      setErro(error.message);
+      return;
+    }
+
+    router.push("/projetos");
+    router.refresh();
+  }
 
   return (
-    <main className="p-6 max-w-5xl mx-auto">
+    <main className="p-6 max-w-3xl">
       <h1 className="text-2xl font-bold mb-2">
         Novo Projeto
       </h1>
 
-      <p className="text-gray-500 mb-8">
-        Cadastro de projetos AVS Networks Brasil
+      <p className="text-gray-500 mb-6">
+        Preencha os dados para cadastrar um novo projeto.
       </p>
 
-      <div className="bg-white border rounded-xl p-6 space-y-5">
-
+      <form
+        onSubmit={salvarProjeto}
+        className="bg-white border rounded-lg p-6 space-y-5"
+      >
         <div>
-          <label className="block font-medium mb-2">
-            Número do Projeto *
+          <label className="block font-medium mb-1">
+            Data da solicitação *
           </label>
           <input
-            type="number"
-            value={numero}
-            onChange={(e) => setNumero(e.target.value)}
-            className="w-full border rounded-lg p-3"
-            placeholder="Digite o número do projeto"
+            type="date"
             required
+            value={data}
+            onChange={(e) => setData(e.target.value)}
+            className="w-full border rounded-md p-2"
           />
         </div>
 
-        <div className="grid md:grid-cols-2 gap-5">
-          <div>
-            <label className="block font-medium mb-2">
-              Data da Solicitação
-            </label>
-            <input
-              type="date"
-              value={data}
-              onChange={(e) => setData(e.target.value)}
-              className="w-full border rounded-lg p-3"
-            />
-          </div>
-
-          <div>
-            <label className="block font-medium mb-2">
-              Solicitante
-            </label>
-            <input
-              value={solicitante}
-              onChange={(e) => setSolicitante(e.target.value)}
-              className="w-full border rounded-lg p-3"
-              placeholder="Nome do solicitante"
-            />
-          </div>
-        </div>
-
         <div>
-          <label className="block font-medium mb-2">
-            Cliente
+          <label className="block font-medium mb-1">
+            Solicitante *
           </label>
           <input
-            value={cliente}
-            onChange={(e) => setCliente(e.target.value)}
-            className="w-full border rounded-lg p-3"
-            placeholder="Nome do cliente"
+            required
+            value={solicitante}
+            onChange={(e) => setSolicitante(e.target.value)}
+            className="w-full border rounded-md p-2"
+            placeholder="Nome do solicitante"
           />
         </div>
 
         <div>
-          <label className="block font-medium mb-2">
-            Estado
+          <label className="block font-medium mb-1">
+            Cliente *
           </label>
           <select
+            required
+            value={cliente}
+            onChange={(e) => setCliente(e.target.value)}
+            className="w-full border rounded-md p-2"
+          >
+            <option value="">Selecione o cliente</option>
+            {/*
+              A seleção de clientes será carregada
+              do cadastro de Clientes na próxima etapa.
+            */}
+          </select>
+        </div>
+
+        <div>
+          <label className="block font-medium mb-1">
+            Estado *
+          </label>
+          <select
+            required
             value={estado}
             onChange={(e) => setEstado(e.target.value)}
-            className="w-full border rounded-lg p-3"
+            className="w-full border rounded-md p-2"
           >
-            <option value="">Selecione</option>
+            <option value="">Selecione o estado</option>
             {[
-              "AC","AL","AP","AM","BA","CE","DF","ES","GO",
-              "MA","MT","MS","MG","PA","PB","PR","PE","PI",
-              "RJ","RN","RS","RO","RR","SC","SP","SE","TO"
+              "AC","AL","AP","AM","BA","CE","DF","ES",
+              "GO","MA","MT","MS","MG","PA","PB","PR",
+              "PE","PI","RJ","RN","RS","RO","RR","SC",
+              "SP","SE","TO"
             ].map((uf) => (
               <option key={uf} value={uf}>{uf}</option>
             ))}
@@ -96,35 +125,42 @@ export default function NovoProjetoPage() {
         </div>
 
         <div>
-          <label className="block font-medium mb-2">
+          <label className="block font-medium mb-1">
             Observações
           </label>
           <textarea
             value={observacao}
             onChange={(e) => setObservacao(e.target.value)}
-            className="w-full border rounded-lg p-3"
+            className="w-full border rounded-md p-2"
             rows={4}
-            placeholder="Observações do projeto"
           />
         </div>
 
-        <div className="border-t pt-5">
-          <h2 className="text-lg font-semibold mb-3">
-            Sites do projeto
-          </h2>
-          <p className="text-gray-500">
-            A inclusão e a verificação de sites serão implementadas na próxima etapa.
+        {erro && (
+          <p className="text-red-600 text-sm">
+            Erro ao salvar: {erro}
           </p>
-        </div>
+        )}
 
-        <button
-          type="button"
-          className="bg-blue-700 text-white px-6 py-3 rounded-lg"
-          disabled
-        >
-          Salvar Projeto
-        </button>
-      </div>
+        <div className="flex gap-3">
+          <button
+            type="submit"
+            disabled={salvando}
+            className="bg-blue-600 text-white px-5 py-2 rounded-md disabled:opacity-50"
+          >
+            {salvando ? "Salvando..." : "Salvar Projeto"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => router.push("/projetos")}
+            className="border px-5 py-2 rounded-md"
+          >
+            Cancelar
+          </button>
+        </div>
+      </form>
     </main>
   );
 }
+
