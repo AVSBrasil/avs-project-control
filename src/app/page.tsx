@@ -30,7 +30,16 @@ export default function Dashboard() {
         <p style={{ color: "#b8cce0" }}>PROJECT CONTROL</p>
         <hr style={{ margin: "30px 0", opacity: 0.2 }} />
         <p><LayoutDashboard size={18} /> Dashboard</p>
-        <p><FolderKanban size={18} /> Projetos</p>
+       <a href="/projetos" style={{
+  color: "white",
+  textDecoration: "none",
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  marginBottom: 16
+}}>
+  <FolderKanban size={18} /> Projetos
+</a>
         <a href="/enlaces" style={{
   color: "white",
   textDecoration: "none",
