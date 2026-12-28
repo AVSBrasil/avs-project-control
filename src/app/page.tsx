@@ -31,7 +31,16 @@ export default function Dashboard() {
         <hr style={{ margin: "30px 0", opacity: 0.2 }} />
         <p><LayoutDashboard size={18} /> Dashboard</p>
         <p><FolderKanban size={18} /> Projetos</p>
-        <p><Radio size={18} /> Enlaces</p>
+        <a href="/enlaces" style={{
+  color: "white",
+  textDecoration: "none",
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+  marginBottom: 16
+}}>
+  <Radio size={18} /> Enlaces
+</a>
         <p><MapPin size={18} /> Sites</p>
         <p><Users size={18} /> Equipes</p>
         <p><Settings size={18} /> Configurações</p>
