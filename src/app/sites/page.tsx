@@ -1,5 +1,4 @@
 
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -13,6 +12,10 @@ type Site = {
   state: string;
   city: string | null;
   tower_height: number | null;
+  address: string | null;
+  address_number: string | null;
+  neighborhood: string | null;
+  observation: string | null;
 };
 
 const supabase = createClient();
@@ -38,24 +41,26 @@ function calculateDistance(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+const emptyForm = {
+  name: "",
+  latitude: "",
+  longitude: "",
+  state: "",
+  tower_height: "",
+  address: "",
+  address_number: "",
+  neighborhood: "",
+  city: "",
+  observation: "",
+};
+
 export default function SitesPage() {
   const [sites, setSites] = useState<Site[]>([]);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-
-  const [form, setForm] = useState({
-    name: "",
-    latitude: "",
-    longitude: "",
-    state: "",
-    tower_height: "",
-    address: "",
-    address_number: "",
-    neighborhood: "",
-    city: "",
-    observation: "",
-  });
 
   async function loadSites() {
     setLoading(true);
@@ -82,8 +87,38 @@ export default function SitesPage() {
     setForm((prev) => ({ ...prev, [field]: value }));
   }
 
+  function editSite(site: Site) {
+    setEditingId(site.id);
+
+    setForm({
+      name: site.name || "",
+      latitude: String(site.latitude ?? ""),
+      longitude: String(site.longitude ?? ""),
+      state: site.state || "",
+      tower_height: site.tower_height == null
+        ? ""
+        : String(site.tower_height),
+      address: site.address || "",
+      address_number: site.address_number || "",
+      neighborhood: site.neighborhood || "",
+      city: site.city || "",
+      observation: site.observation || "",
+    });
+
+    setMessage("");
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setForm(emptyForm);
+    setMessage("");
+  }
+
   async function saveSite(e: React.FormEvent) {
     e.preventDefault();
+
     setSaving(true);
     setMessage("");
 
@@ -118,7 +153,9 @@ export default function SitesPage() {
     const normalizedName = form.name.trim().toLowerCase();
 
     const sameName = existing?.find(
-      (site) => site.name.trim().toLowerCase() === normalizedName
+      (site) =>
+        site.id !== editingId &&
+        site.name.trim().toLowerCase() === normalizedName
     );
 
     if (sameName) {
@@ -130,7 +167,8 @@ export default function SitesPage() {
     }
 
     const nearbySite = existing
-      ?.map((site) => ({
+      ?.filter((site) => site.id !== editingId)
+      .map((site) => ({
         site,
         distance: calculateDistance(
           latitude,
@@ -151,36 +189,49 @@ export default function SitesPage() {
       return;
     }
 
-    const { error } = await supabase.from("sites").insert({
+    const siteData = {
       name: form.name.trim(),
       latitude,
       longitude,
       state: form.state.trim().toUpperCase(),
-      tower_height: form.tower_height ? Number(form.tower_height) : null,
+      tower_height: form.tower_height
+        ? Number(form.tower_height)
+        : null,
       address: form.address || null,
       address_number: form.address_number || null,
       neighborhood: form.neighborhood || null,
       city: form.city || null,
       observation: form.observation || null,
-    });
+    };
+
+    let error;
+
+    if (editingId) {
+      const result = await supabase
+        .from("sites")
+        .update(siteData)
+        .eq("id", editingId);
+
+      error = result.error;
+    } else {
+      const result = await supabase
+        .from("sites")
+        .insert(siteData);
+
+      error = result.error;
+    }
 
     if (error) {
-      setMessage("Erro ao cadastrar site: " + error.message);
+      setMessage("Erro ao salvar site: " + error.message);
     } else {
-      setMessage("Site cadastrado com sucesso!");
+      setMessage(
+        editingId
+          ? "Site atualizado com sucesso!"
+          : "Site cadastrado com sucesso!"
+      );
 
-      setForm({
-        name: "",
-        latitude: "",
-        longitude: "",
-        state: "",
-        tower_height: "",
-        address: "",
-        address_number: "",
-        neighborhood: "",
-        city: "",
-        observation: "",
-      });
+      setEditingId(null);
+      setForm(emptyForm);
 
       await loadSites();
     }
@@ -201,16 +252,27 @@ export default function SitesPage() {
   ];
 
   return (
-    <main style={{ padding: 35, maxWidth: 1100, margin: "auto" }}>
-      <h1 style={{ color: "#123b65" }}>Cadastro de Sites</h1>
-      <p>Cadastre os locais utilizados nos enlaces de rádio.</p>
+    <main style={{
+      padding: 35,
+      maxWidth: 1100,
+      margin: "auto"
+    }}>
+      <h1 style={{ color: "#123b65" }}>
+        Cadastro de Sites
+      </h1>
+
+      <p>Cadastre e gerencie os locais utilizados nos enlaces de rádio.</p>
+
+      <h2 style={{ color: "#123b65", marginTop: 30 }}>
+        {editingId ? "Editar Site" : "Novo Site"}
+      </h2>
 
       <form onSubmit={saveSite}>
         <div style={{
           display: "grid",
           gridTemplateColumns: "repeat(auto-fit,minmax(250px,1fr))",
           gap: 18,
-          marginTop: 30
+          marginTop: 20
         }}>
           {fields.map(([field, label]) => (
             <label key={field}>
@@ -261,26 +323,54 @@ export default function SitesPage() {
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={saving}
-          style={{
-            marginTop: 22,
-            padding: "13px 28px",
-            background: "#123b65",
-            color: "white",
-            border: 0,
-            borderRadius: 8,
-            cursor: saving ? "not-allowed" : "pointer"
-          }}
-        >
-          {saving ? "Salvando..." : "Cadastrar Site"}
-        </button>
+        <div style={{
+          display: "flex",
+          gap: 12,
+          marginTop: 22
+        }}>
+          <button
+            type="submit"
+            disabled={saving}
+            style={{
+              padding: "13px 28px",
+              background: "#123b65",
+              color: "white",
+              border: 0,
+              borderRadius: 8,
+              cursor: "pointer"
+            }}
+          >
+            {saving
+              ? "Salvando..."
+              : editingId
+                ? "Salvar Alterações"
+                : "Cadastrar Site"}
+          </button>
+
+          {editingId && (
+            <button
+              type="button"
+              onClick={cancelEdit}
+              style={{
+                padding: "13px 28px",
+                background: "#64748b",
+                color: "white",
+                border: 0,
+                borderRadius: 8,
+                cursor: "pointer"
+              }}
+            >
+              Cancelar edição
+            </button>
+          )}
+        </div>
       </form>
 
       <hr style={{ margin: "40px 0" }} />
 
-      <h2 style={{ color: "#123b65" }}>Sites cadastrados</h2>
+      <h2 style={{ color: "#123b65" }}>
+        Sites cadastrados
+      </h2>
 
       <button
         type="button"
@@ -308,28 +398,62 @@ export default function SitesPage() {
           }}>
             <thead>
               <tr>
-                {["Nome", "Cidade", "UF", "Latitude", "Longitude", "Torre (m)"].map(
-                  (heading) => (
-                    <th key={heading} style={{
-                      padding: 12,
-                      borderBottom: "2px solid #cbd5e1"
-                    }}>
-                      {heading}
-                    </th>
-                  )
-                )}
+                {[
+                  "Nome",
+                  "Cidade",
+                  "UF",
+                  "Latitude",
+                  "Longitude",
+                  "Torre (m)",
+                  "Ações"
+                ].map((heading) => (
+                  <th key={heading} style={{
+                    padding: 12,
+                    borderBottom: "2px solid #cbd5e1"
+                  }}>
+                    {heading}
+                  </th>
+                ))}
               </tr>
             </thead>
 
             <tbody>
               {sites.map((site) => (
                 <tr key={site.id}>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.name}</td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.city || "-"}</td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.state}</td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.latitude}</td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.longitude}</td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{site.tower_height ?? "-"}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
+                    {site.name}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
+                    {site.city || "-"}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
+                    {site.state}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
+                    {site.latitude}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
+                    {site.longitude}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
+                    {site.tower_height ?? "-"}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>
+                    <button
+                      type="button"
+                      onClick={() => editSite(site)}
+                      style={{
+                        padding: "8px 14px",
+                        background: "#2563eb",
+                        color: "white",
+                        border: 0,
+                        borderRadius: 6,
+                        cursor: "pointer"
+                      }}
+                    >
+                      Editar
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
