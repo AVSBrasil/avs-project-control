@@ -10,7 +10,9 @@ export default function NovoEnlacePage() {
 
   const [projects, setProjects] = useState<any[]>([]);
   const [sites, setSites] = useState<any[]>([]);
+
   const [loading, setLoading] = useState(true);
+  const [sitesLoading, setSitesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -22,54 +24,76 @@ export default function NovoEnlacePage() {
   const [status, setStatus] = useState("Pendente");
   const [observation, setObservation] = useState("");
 
+  // Carrega os projetos
   useEffect(() => {
-    async function loadData() {
-      const [projectResult, siteResult] = await Promise.all([
-        supabase
-          .from("projects")
-          .select("id, requester, state, status")
-          .order("created_at", { ascending: false }),
+    async function loadProjects() {
+      const { data, error } = await supabase
+        .from("projects")
+        .select("id, requester, state, status")
+        .order("created_at", { ascending: false });
 
-        supabase
-          .from("sites")
-          .select("id, name, state")
-          .order("name")
-      ]);
-
-      if (projectResult.error || siteResult.error) {
-        setError(
-          projectResult.error?.message ||
-          siteResult.error?.message ||
-          "Erro ao carregar dados."
-        );
+      if (error) {
+        setError("Erro ao carregar projetos: " + error.message);
       } else {
-        setProjects(projectResult.data || []);
-        setSites(siteResult.data || []);
+        setProjects(data || []);
       }
 
       setLoading(false);
     }
 
-    loadData();
+    loadProjects();
   }, []);
 
   // Identifica o projeto selecionado
   const selectedProject = projects.find(
-  p => String(p.id) === String(projectId)
-);
+    p => String(p.id) === String(projectId)
+  );
 
-  // Identifica o estado do projeto
   const projectState = String(
-  selectedProject?.state || ""
-).trim().toUpperCase();
+    selectedProject?.state || ""
+  ).trim().toUpperCase();
 
-  // Exibe somente sites do mesmo estado do projeto
-  const filteredSites = projectState
-    ? sites.filter(
-        s =>
-          s.state?.trim().toUpperCase() === projectState
-      )
-    : [];
+  // Busca somente sites do estado do projeto
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadSites() {
+      setSites([]);
+      setSiteA("");
+      setSiteB("");
+
+      if (!projectState) {
+        setSitesLoading(false);
+        return;
+      }
+
+      setSitesLoading(true);
+
+      const { data, error } = await supabase
+        .from("sites")
+        .select("id, name, state")
+        .eq("state", projectState)
+        .order("name");
+
+      if (cancelled) return;
+
+      if (error) {
+        setError("Erro ao carregar sites: " + error.message);
+        setSites([]);
+      } else {
+        setSites(data || []);
+        setError("");
+      }
+
+      setSitesLoading(false);
+    }
+
+    loadSites();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectState]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -87,18 +111,27 @@ export default function NovoEnlacePage() {
       return;
     }
 
-    // Validação adicional do estado dos sites
-    const selectedSiteA = filteredSites.find(
-      s => s.id === siteA
+    if (!projectState) {
+      setError("O projeto não possui estado cadastrado.");
+      return;
+    }
+
+    const selectedSiteA = sites.find(
+      s => String(s.id) === String(siteA)
     );
 
-    const selectedSiteB = filteredSites.find(
-      s => s.id === siteB
+    const selectedSiteB = sites.find(
+      s => String(s.id) === String(siteB)
     );
 
-    if (!selectedSiteA || !selectedSiteB) {
+    if (
+      !selectedSiteA ||
+      !selectedSiteB ||
+      selectedSiteA.state?.trim().toUpperCase() !== projectState ||
+      selectedSiteB.state?.trim().toUpperCase() !== projectState
+    ) {
       setError(
-        "Os dois sites devem pertencer ao mesmo estado do projeto."
+        "Os dois sites devem pertencer ao estado do projeto."
       );
       return;
     }
@@ -140,7 +173,7 @@ export default function NovoEnlacePage() {
   if (loading) {
     return (
       <main style={{ padding: 35 }}>
-        Carregando projetos e sites...
+        Carregando projetos...
       </main>
     );
   }
@@ -182,10 +215,9 @@ export default function NovoEnlacePage() {
           <p style={{
             color: "#2563eb",
             fontSize: 13,
-            marginTop: -8,
             marginBottom: 18
           }}>
-            Estado selecionado: <strong>{projectState}</strong>
+            Estado do projeto: <strong>{projectState}</strong>
           </p>
         )}
 
@@ -209,17 +241,19 @@ export default function NovoEnlacePage() {
             setSiteB("");
           }}
           required
-          disabled={!projectId || filteredSites.length === 0}
+          disabled={!projectId || sitesLoading || sites.length === 0}
         >
           <option value="">
             {!projectId
               ? "Selecione primeiro o projeto"
-              : filteredSites.length === 0
-                ? "Nenhum site cadastrado neste estado"
-                : "Selecione o Site A"}
+              : sitesLoading
+                ? "Carregando sites..."
+                : sites.length === 0
+                  ? "Nenhum site cadastrado neste estado"
+                  : "Selecione o Site A"}
           </option>
 
-          {filteredSites.map(s => (
+          {sites.map(s => (
             <option key={s.id} value={s.id}>
               {s.name} - {s.state}
             </option>
@@ -233,7 +267,7 @@ export default function NovoEnlacePage() {
           value={siteB}
           onChange={e => setSiteB(e.target.value)}
           required
-          disabled={!siteA}
+          disabled={!siteA || sitesLoading}
         >
           <option value="">
             {siteA
@@ -241,8 +275,8 @@ export default function NovoEnlacePage() {
               : "Selecione primeiro o Site A"}
           </option>
 
-          {filteredSites
-            .filter(s => s.id !== siteA)
+          {sites
+            .filter(s => String(s.id) !== String(siteA))
             .map(s => (
               <option key={s.id} value={s.id}>
                 {s.name} - {s.state}
@@ -296,7 +330,7 @@ export default function NovoEnlacePage() {
 
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || sitesLoading}
           style={{
             marginTop: 25,
             padding: "13px 25px",
@@ -304,7 +338,7 @@ export default function NovoEnlacePage() {
             color: "white",
             border: 0,
             borderRadius: 8,
-            cursor: saving ? "not-allowed" : "pointer"
+            cursor: "pointer"
           }}
         >
           {saving ? "Salvando..." : "Salvar Enlace"}
