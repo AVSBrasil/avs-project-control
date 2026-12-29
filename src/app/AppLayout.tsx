@@ -11,7 +11,74 @@ import {
   Users,
   Settings,
   Building2,
+  Calculator,
+  FileText,
+  ClipboardCheck,
+  ShoppingCart,
+  PackageCheck,
+  CalendarDays,
+  HardHat,
+  ChartNoAxesCombined,
+  History,
+  ClipboardList,
+  BookOpen,
 } from "lucide-react";
+
+const menuSections = [
+  {
+    title: "Gestão",
+    items: [
+      { name: "Dashboard", href: "/", icon: LayoutDashboard },
+      { name: "Projetos", href: "/projetos", icon: FolderKanban },
+    ],
+  },
+  {
+    title: "Cadastros",
+    items: [
+      { name: "Clientes", href: "/clientes", icon: Building2 },
+      { name: "Sites", href: "/sites", icon: MapPin },
+      { name: "Enlaces", href: "/enlaces", icon: Radio },
+      { name: "Equipes", href: "/colaboradores", icon: Users },
+    ],
+  },
+  {
+    title: "Engenharia",
+    items: [
+      { name: "Estudos", icon: BookOpen },
+      { name: "Cálculos", icon: Calculator },
+      { name: "Documentação", icon: FileText },
+    ],
+  },
+  {
+    title: "Suprimentos",
+    items: [
+      { name: "BC", icon: ClipboardList },
+      { name: "Aprovações", icon: ClipboardCheck },
+      { name: "Compras", icon: ShoppingCart },
+      { name: "Recebimento", icon: PackageCheck },
+    ],
+  },
+  {
+    title: "Operacional",
+    items: [
+      { name: "Agenda", icon: CalendarDays },
+      { name: "Execução", icon: HardHat },
+    ],
+  },
+  {
+    title: "Controle",
+    items: [
+      { name: "Relatórios", icon: ChartNoAxesCombined },
+      { name: "Histórico", icon: History },
+    ],
+  },
+  {
+    title: "Administração",
+    items: [
+      { name: "Configurações", icon: Settings },
+    ],
+  },
+];
 
 export default function AppLayout({
   children,
@@ -23,14 +90,6 @@ export default function AppLayout({
   if (pathname === "/login") {
     return <>{children}</>;
   }
-
-  const menuItems = [
-    { name: "Dashboard", href: "/", icon: LayoutDashboard },
-    { name: "Clientes", href: "/clientes", icon: Building2 },
-    { name: "Projetos", href: "/projetos", icon: FolderKanban },
-    { name: "Sites", href: "/sites", icon: MapPin },
-    { name: "Enlaces", href: "/enlaces", icon: Radio },
-  ];
 
   const pageTitles: Record<string, string> = {
     "/": "Dashboard",
@@ -54,8 +113,12 @@ export default function AppLayout({
 
   return (
     <div className="min-h-screen bg-slate-50 md:flex">
+
+      {/* MENU LATERAL */}
       <aside className="flex w-full shrink-0 flex-col bg-[#123b65] text-white md:sticky md:top-0 md:h-screen md:w-64">
-        <div className="px-6 py-6">
+
+        {/* IDENTIDADE */}
+        <div className="shrink-0 px-6 py-6">
           <div className="text-2xl font-bold tracking-wide">AVS</div>
           <p className="mt-0.5 text-xs font-medium tracking-[0.18em] text-blue-200">
             PROJECT CONTROL
@@ -64,80 +127,89 @@ export default function AppLayout({
 
         <div className="mx-6 border-t border-white/15" />
 
-        <nav aria-label="Navegação principal" className="flex-1 px-3 py-5">
-          <p className="px-3 pb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-200/75">
-            Operação
-          </p>
+        {/* NAVEGAÇÃO */}
+        <nav
+          aria-label="Navegação principal"
+          className="min-h-0 flex-1 overflow-y-auto px-3 py-4"
+        >
+          {menuSections.map((section) => (
+            <div key={section.title} className="mb-5">
 
-          <div className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
-            {menuItems.map((item) => {
-              const Icon = item.icon;
-              const active = isActive(item.href);
+              <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-200/75">
+                {section.title}
+              </p>
 
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex shrink-0 items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors ${
-                    active
-                      ? "bg-white/15 font-semibold text-white shadow-sm"
-                      : "text-blue-100 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  <Icon size={18} strokeWidth={active ? 2.3 : 1.9} />
-                  <span>{item.name}</span>
-                </Link>
-              );
-            })}
-          </div>
+              <div className="flex flex-col gap-1">
 
-          <div className="my-5 border-t border-white/15" />
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const active =
+                    item.href ? isActive(item.href) : false;
 
-          <p className="px-3 pb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-200/75">
-            Administração
-          </p>
+                  return item.href ? (
+                    <Link
+                      key={item.name}
+                      href={item.href}
+                      aria-current={active ? "page" : undefined}
+                      className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
+                        active
+                          ? "bg-white/15 font-semibold text-white shadow-sm"
+                          : "text-blue-100 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      <Icon
+                        size={18}
+                        strokeWidth={active ? 2.3 : 1.9}
+                      />
+                      <span>{item.name}</span>
+                    </Link>
+                  ) : (
+                    <div
+                      key={item.name}
+                      aria-disabled="true"
+                      title="Módulo em desenvolvimento"
+                      className="flex cursor-default items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-blue-200/60"
+                    >
+                      <Icon size={18} strokeWidth={1.9} />
+                      <span>{item.name}</span>
+                      <span className="ml-auto text-[9px] uppercase tracking-wide">
+                        Em breve
+                      </span>
+                    </div>
+                  );
+                })}
 
-          <Link
-            href="/colaboradores"
-            aria-current={isActive("/colaboradores") ? "page" : undefined}
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm transition-colors ${
-              isActive("/colaboradores")
-                ? "bg-white/15 font-semibold text-white"
-                : "text-blue-100 hover:bg-white/10 hover:text-white"
-            }`}
-          >
-            <Users size={18} />
-            <span>Equipes</span>
-          </Link>
-
-          <div className="mt-1 flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-blue-200/60">
-            <Settings size={18} />
-            <span>Configurações</span>
-            <span className="ml-auto text-[9px] uppercase tracking-wide">
-              Em breve
-            </span>
-          </div>
+              </div>
+            </div>
+          ))}
         </nav>
 
-        <div className="hidden border-t border-white/15 px-6 py-5 text-xs text-blue-200 md:block">
+        {/* RODAPÉ */}
+        <div className="hidden shrink-0 border-t border-white/15 px-6 py-5 text-xs text-blue-200 md:block">
           AVS Networks Brasil
         </div>
+
       </aside>
 
+      {/* ÁREA PRINCIPAL */}
       <div className="min-w-0 flex-1">
+
         <header className="flex min-h-16 items-center justify-between border-b border-slate-200 bg-white px-5 py-4 md:px-8">
+
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
               AVS Networks Brasil
             </p>
+
             <h1 className="mt-0.5 text-lg font-semibold text-[#123b65]">
               {currentTitle}
             </h1>
           </div>
+
           <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500 sm:inline-flex">
             Project Control
           </span>
+
         </header>
 
         <main className="p-4 sm:p-6 lg:p-8">
@@ -145,8 +217,8 @@ export default function AppLayout({
             {children}
           </div>
         </main>
+
       </div>
     </div>
   );
 }
-
