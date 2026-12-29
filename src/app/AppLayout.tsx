@@ -24,7 +24,18 @@ import {
   BookOpen,
 } from "lucide-react";
 
-const menuSections = [
+type MenuItem = {
+  name: string;
+  href?: string;
+  icon: React.ElementType;
+};
+
+type MenuSection = {
+  title: string;
+  items: MenuItem[];
+};
+
+const menuSections: MenuSection[] = [
   {
     title: "Gestão",
     items: [
