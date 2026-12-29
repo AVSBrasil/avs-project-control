@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, Fragment } from "react";
 import { createClient } from "@/lib/supabase-browser";
 import {
   Calculator,
@@ -16,7 +16,6 @@ import {
   ArrowRight,
   Clock,
   MapPin,
-  Radio,
   Antenna,
   Activity,
   ChevronDown,
@@ -51,6 +50,18 @@ type LinkItem = {
 
 type MatchStatus = "identified" | "warning" | "unmatched";
 
+type RadioModelInterpretation = {
+  raw: string;
+  status: "recognized" | "partial" | "unrecognized";
+  idu: string;
+  odu: string;
+  power: string;
+  frequency: string;
+  bandwidth: string;
+  modulation: string;
+  capacity: string;
+};
+
 type EndpointTechnical = {
   antennaModel: string;
   antennaGainDbi: string;
@@ -60,6 +71,7 @@ type EndpointTechnical = {
   verticalAngle: string;
   elevation: string;
   radioModel: string;
+  radioInterpretation: RadioModelInterpretation;
   configuration: string;
   txPowerWatts: string;
   txPowerDbm: string;
@@ -124,8 +136,6 @@ function normalize(value: string) {
     .replace(/\s+/g, " ");
 }
 
-// Normalização dos cabeçalhos.
-// Remove espaços comuns, espaços especiais e pontuação.
 function normalizeHeader(value: string) {
   return normalize(value)
     .replace(/[\u00a0\u202f]/g, "")
@@ -220,13 +230,17 @@ function calculateDistance(
       Math.cos(toRadians(lat2)) *
       Math.sin(dLon / 2) ** 2;
 
-  return earthRadius * 2 *
-    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return (
+    earthRadius *
+    2 *
+    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  );
 }
 
-// Detecta delimitador sem confundir vírgulas dentro de aspas.
+// Detecta o delimitador sem confundir vírgulas dentro de aspas.
 function detectDelimiter(text: string) {
   const firstLine = text.split(/\r?\n/)[0] || "";
+
   const counts = [",", ";", "\t"].map((delimiter) => {
     let quoted = false;
     let count = 0;
@@ -317,20 +331,153 @@ function parseNumber(value: string): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-function getValue(
-  row: string[],
-  indexes: number[],
-  name: string,
-  occurrence = 0
-): string {
-  const index = indexes.find(
-    (columnIndex) =>
-      normalizeHeader(name) ===
-      normalizeHeader(String(columnIndex))
+// =====================================================
+// INTERPRETAÇÃO DO MODELO DE RÁDIO
+// =====================================================
+
+function interpretRadioModel(
+  model: string
+): RadioModelInterpretation {
+  const empty: RadioModelInterpretation = {
+    raw: model,
+    status: "unrecognized",
+    idu: "",
+    odu: "",
+    power: "",
+    frequency: "",
+    bandwidth: "",
+    modulation: "",
+    capacity: "",
+  };
+
+  if (!model?.trim()) return empty;
+
+  const normalized = model.trim().replace(/\s+/g, " ");
+
+  /*
+   * Exemplo reconhecido:
+   * CTRE6v2H18_28M 128Q 158
+   *
+   * IDU: CTR
+   * ODU: 6v2
+   * Potência: H = High Power
+   * Frequência: 18 GHz
+   * Banda: 28 MHz
+   * Modulação: 128Q
+   * Capacidade: 158 Mbps
+   */
+
+  const match = normalized.match(
+    /^CTR\s*E?(\d+V\d+)([A-Z])(\d+(?:[.,]\d+)?)_?(\d+(?:[.,]\d+)?M)\s+(\d+Q)\s+(\d+(?:[.,]\d+)?)$/i
   );
 
-  // A consulta real dos campos é feita pelo índice do cabeçalho.
-  return index !== undefined ? row[index] || "" : "";
+  if (match) {
+    const powerCodes: Record<string, string> = {
+      H: "High Power",
+      L: "Low Power",
+      M: "Medium Power",
+    };
+
+    return {
+      raw: model,
+      status: "recognized",
+      idu: "CTR",
+      odu: match[1].toUpperCase(),
+      power:
+        powerCodes[match[2].toUpperCase()] ||
+        `Código ${match[2]}`,
+      frequency: `${match[3].replace(",", ".")} GHz`,
+      bandwidth: match[4]
+        .toUpperCase()
+        .replace("M", " MHz"),
+      modulation: match[5].toUpperCase(),
+      capacity: `${match[6]} Mbps`,
+    };
+  }
+
+  // Interpretação parcial de nomenclaturas não reconhecidas.
+  const partial: RadioModelInterpretation = {
+    ...empty,
+    status: "partial",
+    idu: /^CTR/i.test(normalized) ? "CTR" : "",
+  };
+
+  const oduMatch = normalized.match(/(\d+V\d+)/i);
+  if (oduMatch) partial.odu = oduMatch[1].toUpperCase();
+
+  const frequencyMatch = normalized.match(
+    /(\d+(?:[.,]\d+)?)\s*GHZ/i
+  );
+
+  if (frequencyMatch) {
+    partial.frequency = `${frequencyMatch[1]} GHz`;
+  } else {
+    const compactFrequency = normalized.match(
+      /[A-Z](\d{1,2})[_\s]/i
+    );
+
+    if (compactFrequency) {
+      partial.frequency = `${compactFrequency[1]} GHz`;
+    }
+  }
+
+  const bandwidthMatch = normalized.match(
+    /(\d+(?:[.,]\d+)?M)\b/i
+  );
+
+  if (bandwidthMatch) {
+    partial.bandwidth = bandwidthMatch[1]
+      .toUpperCase()
+      .replace("M", " MHz");
+  }
+
+  const modulationMatch = normalized.match(
+    /(\d+Q)\b/i
+  );
+
+  if (modulationMatch) {
+    partial.modulation = modulationMatch[1].toUpperCase();
+  }
+
+  const capacityMatch = normalized.match(
+    /(\d+(?:[.,]\d+)?)\s*(?:MBPS)?$/i
+  );
+
+  if (capacityMatch) {
+    partial.capacity = `${capacityMatch[1]} Mbps`;
+  }
+
+  const powerMatch = normalized.match(
+    /(?:CTR\s*E?\d+V\d+)([A-Z])/i
+  );
+
+  if (powerMatch) {
+    const powerCodes: Record<string, string> = {
+      H: "High Power",
+      L: "Low Power",
+      M: "Medium Power",
+    };
+
+    partial.power =
+      powerCodes[powerMatch[1].toUpperCase()] ||
+      `Código ${powerMatch[1]}`;
+  }
+
+  const hasAnyInterpretation = Boolean(
+    partial.idu ||
+      partial.odu ||
+      partial.frequency ||
+      partial.bandwidth ||
+      partial.modulation ||
+      partial.capacity ||
+      partial.power
+  );
+
+  if (hasAnyInterpretation) {
+    return partial;
+  }
+
+  return empty;
 }
 
 function emptyEndpoint(): EndpointTechnical {
@@ -343,6 +490,7 @@ function emptyEndpoint(): EndpointTechnical {
     verticalAngle: "",
     elevation: "",
     radioModel: "",
+    radioInterpretation: interpretRadioModel(""),
     configuration: "",
     txPowerWatts: "",
     txPowerDbm: "",
@@ -380,8 +528,6 @@ function createTechnicalData(
   }
 
   function endpoint(side: 1 | 2): EndpointTechnical {
-    const suffix = ` ${side}`;
-
     const result = emptyEndpoint();
 
     result.antennaModel = get(`Antenna model ${side}`);
@@ -391,26 +537,40 @@ function createTechnicalData(
     result.azimuth = get(`True azimuth (°) ${side}`);
     result.verticalAngle = get(`Vertical angle (°) ${side}`);
     result.elevation = get(`Elevation (m) ${side}`);
+
     result.radioModel = get(`Radio model ${side}`);
+
+    result.radioInterpretation = interpretRadioModel(
+      result.radioModel
+    );
+
     result.configuration = get(`Configuration ${side}`);
     result.txPowerWatts = get(`TX power (watts) ${side}`);
     result.txPowerDbm = get(`TX power (dBm) ${side}`);
     result.eirp = get(`EIRP (dBm) ${side}`);
     result.receiveSignal = get(`Receive signal (dBm) ${side}`);
-    result.receiveThreshold = get(`RX threshold level (dBm) ${side}`);
+    result.receiveThreshold = get(
+      `RX threshold level (dBm) ${side}`
+    );
+
     result.netPathLoss = get(`Net path loss (dB) ${side}`);
+
     result.diversityNetPathLoss = get(
       `Diversity net path loss (dB) ${side}`
     );
+
     result.thermalFadeMargin = get(
       `Thermal fade margin (dB) ${side}`
     );
+
     result.effectiveFadeMargin = get(
       `Effective fade margin (dB) ${side}`
     );
+
     result.annualAvailability = get(
       `Annual availability (%) ${side}`
     );
+
     result.annualUnavailability = get(
       `Annual unavailability (%) ${side}`
     );
@@ -423,7 +583,9 @@ function createTechnicalData(
       const frequency = get(`TX${channel} (MHz) ${side}`);
 
       if (frequency) {
-        result.txChannels.push(`TX${channel}: ${frequency} MHz`);
+        result.txChannels.push(
+          `TX${channel}: ${frequency} MHz`
+        );
       }
     }
 
@@ -435,7 +597,32 @@ function createTechnicalData(
   const a = endpoint(1);
   const b = endpoint(2);
 
-  const requiredFields = [
+  // Alertas específicos para os modelos de rádio.
+  if (!a.radioModel) {
+    warnings.push("Radio model 1: modelo de rádio ausente.");
+  } else if (a.radioInterpretation.status === "partial") {
+    warnings.push(
+      `Radio model 1: interpretação parcial (${a.radioModel}).`
+    );
+  } else if (a.radioInterpretation.status === "unrecognized") {
+    warnings.push(
+      `Radio model 1: modelo não reconhecido (${a.radioModel}).`
+    );
+  }
+
+  if (!b.radioModel) {
+    warnings.push("Radio model 2: modelo de rádio ausente.");
+  } else if (b.radioInterpretation.status === "partial") {
+    warnings.push(
+      `Radio model 2: interpretação parcial (${b.radioModel}).`
+    );
+  } else if (b.radioInterpretation.status === "unrecognized") {
+    warnings.push(
+      `Radio model 2: modelo não reconhecido (${b.radioModel}).`
+    );
+  }
+
+  const requiredFields: [string, string][] = [
     ["Frequência principal", get("Frequency (MHz)")],
     ["Modelo de antena A", a.antennaModel],
     ["Modelo de antena B", b.antennaModel],
@@ -470,7 +657,9 @@ function createTechnicalData(
 
   numericFields.forEach(([label, value]) => {
     if (value && parseNumber(value) === null) {
-      warnings.push(`${label}: valor numérico inválido (${value}).`);
+      warnings.push(
+        `${label}: valor numérico inválido (${value}).`
+      );
     }
   });
 
@@ -513,13 +702,10 @@ function createTechnicalData(
     rainRate: get("0.01% rain rate (mm/hr)"),
     temperature: get("Average annual temperature (°C)"),
     geoclimaticFactor: get("Geoclimatic factor"),
-
-    // Esses campos não existem no cabeçalho apresentado.
     bandwidth: get("Bandwidth (MHz)"),
     modulation: get("Modulation"),
     capacity: get("Capacity (Mbps)"),
     manufacturer: get("Radio manufacturer"),
-
     a,
     b,
     warnings,
@@ -553,6 +739,87 @@ function TechnicalField({
   );
 }
 
+// =====================================================
+// COMPONENTE DA INTERPRETAÇÃO DO RÁDIO
+// =====================================================
+
+function RadioInterpretationCard({
+  endpoint,
+}: {
+  endpoint: EndpointTechnical;
+}) {
+  const interpretation = endpoint.radioInterpretation;
+
+  const recognized = interpretation.status === "recognized";
+  const partial = interpretation.status === "partial";
+
+  return (
+    <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h5 className="font-semibold text-blue-900">
+          Interpretação do modelo de rádio
+        </h5>
+
+        <span
+          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+            recognized
+              ? "bg-green-100 text-green-800"
+              : partial
+                ? "bg-amber-100 text-amber-800"
+                : "bg-red-100 text-red-800"
+          }`}
+        >
+          {recognized
+            ? "Modelo reconhecido"
+            : partial
+              ? "Interpretação parcial"
+              : "Modelo não reconhecido"}
+        </span>
+      </div>
+
+      <div className="mb-3 rounded-lg border border-blue-100 bg-white p-3">
+        <p className="text-xs text-gray-500">
+          Modelo original do CSV
+        </p>
+        <p className="mt-1 break-all font-semibold text-gray-800">
+          {interpretation.raw || "Não informado"}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          ["IDU", interpretation.idu],
+          ["ODU", interpretation.odu],
+          ["Potência", interpretation.power],
+          ["Frequência", interpretation.frequency],
+          ["Largura de banda", interpretation.bandwidth],
+          ["Modulação", interpretation.modulation],
+          ["Capacidade", interpretation.capacity],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-lg bg-white p-3">
+            <p className="text-xs text-gray-500">{label}</p>
+            <p className="mt-1 break-words text-sm font-semibold text-gray-800">
+              {value || "Não identificado"}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      {!recognized && (
+        <p className="mt-3 text-xs text-amber-800">
+          A nomenclatura original foi preservada. Os campos
+          identificados são apenas uma interpretação parcial
+          e precisam de conferência.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// =====================================================
+// PÁGINA PRINCIPAL
+// =====================================================
+
 export default function CalculosPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
@@ -568,6 +835,7 @@ export default function CalculosPage() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [expandedRows, setExpandedRows] = useState<number[]>([]);
+
   const [activeTab, setActiveTab] = useState<
     "all" | "identified" | "warning" | "unmatched"
   >("all");
@@ -585,7 +853,9 @@ export default function CalculosPage() {
         .order("project_number");
 
       if (error) {
-        setError("Não foi possível carregar os projetos: " + error.message);
+        setError(
+          "Não foi possível carregar os projetos: " + error.message
+        );
       } else {
         setProjects(data || []);
       }
@@ -619,9 +889,15 @@ export default function CalculosPage() {
       ]);
 
       if (linksResult.error) {
-        setError("Erro ao carregar enlaces: " + linksResult.error.message);
+        setError(
+          "Erro ao carregar enlaces: " +
+            linksResult.error.message
+        );
       } else if (sitesResult.error) {
-        setError("Erro ao carregar sites: " + sitesResult.error.message);
+        setError(
+          "Erro ao carregar sites: " +
+            sitesResult.error.message
+        );
       } else {
         setLinks(linksResult.data || []);
         setSites(sitesResult.data || []);
@@ -677,12 +953,17 @@ export default function CalculosPage() {
     let nearest: { site: Site; distance: number } | null = null;
 
     for (const site of sites) {
-      if (site.latitude === null || site.longitude === null) continue;
+      if (site.latitude === null || site.longitude === null) {
+        continue;
+      }
 
       const siteLat = Number(site.latitude);
       const siteLon = Number(site.longitude);
 
-      if (!Number.isFinite(siteLat) || !Number.isFinite(siteLon)) {
+      if (
+        !Number.isFinite(siteLat) ||
+        !Number.isFinite(siteLon)
+      ) {
         continue;
       }
 
@@ -703,7 +984,9 @@ export default function CalculosPage() {
     return nearest;
   }
 
-  async function handleFile(event: ChangeEvent<HTMLInputElement>) {
+  async function handleFile(
+    event: ChangeEvent<HTMLInputElement>
+  ) {
     const file = event.target.files?.[0];
 
     if (!file) return;
@@ -733,7 +1016,9 @@ export default function CalculosPage() {
       const rows = parseCSV(content);
 
       if (rows.length < 2) {
-        throw new Error("O arquivo não possui registros para analisar.");
+        throw new Error(
+          "O arquivo não possui registros para analisar."
+        );
       }
 
       const csvHeaders = rows[0].map((header, index) =>
@@ -748,7 +1033,9 @@ export default function CalculosPage() {
         const matches: number[] = [];
 
         normalizedHeaders.forEach((header, index) => {
-          if (header === normalizeHeader(name)) matches.push(index);
+          if (header === normalizeHeader(name)) {
+            matches.push(index);
+          }
         });
 
         return matches[occurrence] ?? -1;
@@ -780,11 +1067,15 @@ export default function CalculosPage() {
       }
 
       if (links.length === 0) {
-        throw new Error("Este projeto não possui enlaces cadastrados.");
+        throw new Error(
+          "Este projeto não possui enlaces cadastrados."
+        );
       }
 
       if (sites.length === 0) {
-        throw new Error("Não foi possível localizar os sites cadastrados.");
+        throw new Error(
+          "Não foi possível localizar os sites cadastrados."
+        );
       }
 
       const records: PreviewItem[] = rows
@@ -793,7 +1084,10 @@ export default function CalculosPage() {
           const site1 = row[site1Index] || "";
           const site2 = row[site2Index] || "";
 
-          const technical = createTechnicalData(row, csvHeaders);
+          const technical = createTechnicalData(
+            row,
+            csvHeaders
+          );
 
           const lat1 = parseCoordinate(
             row[lat1Index] || "",
@@ -831,7 +1125,8 @@ export default function CalculosPage() {
               distance1: null,
               distance2: null,
               status: "unmatched" as MatchStatus,
-              error: "Coordenadas ausentes ou inválidas no CSV.",
+              error:
+                "Coordenadas ausentes ou inválidas no CSV.",
               technical,
             };
           }
@@ -947,6 +1242,8 @@ export default function CalculosPage() {
           <Antenna size={18} className="text-blue-700" />
           {title}
         </h4>
+
+        <RadioInterpretationCard endpoint={endpoint} />
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <TechnicalField
@@ -1381,8 +1678,8 @@ export default function CalculosPage() {
 
                 <tbody className="divide-y divide-gray-100">
                   {filteredPreview.map((item) => (
-                    <>
-                      <tr key={item.row} className="hover:bg-gray-50">
+                    <Fragment key={item.row}>
+                      <tr className="hover:bg-gray-50">
                         <td className="px-4 py-3">
                           <button
                             type="button"
@@ -1458,7 +1755,7 @@ export default function CalculosPage() {
                       </tr>
 
                       {expandedRows.includes(item.row) && (
-                        <tr key={`${item.row}-technical`}>
+                        <tr>
                           <td colSpan={9} className="bg-gray-50 p-4">
                             <div className="space-y-5">
                               <div className="flex items-center gap-2">
@@ -1467,7 +1764,8 @@ export default function CalculosPage() {
                                   className="text-blue-700"
                                 />
                                 <h3 className="font-semibold text-gray-900">
-                                  Validação técnica — {item.site1} / {item.site2}
+                                  Validação técnica — {item.site1} /{" "}
+                                  {item.site2}
                                 </h3>
                               </div>
 
@@ -1544,17 +1842,23 @@ export default function CalculosPage() {
                                 />
                                 <TechnicalField
                                   label="Fator de ocorrência dispersiva"
-                                  value={item.technical.dispersiveFadeOccurrence}
+                                  value={
+                                    item.technical.dispersiveFadeOccurrence
+                                  }
                                 />
                               </div>
 
                               {renderEndpoint(
-                                `Ponta A — ${item.matchedSite1?.name || item.site1}`,
+                                `Ponta A — ${
+                                  item.matchedSite1?.name || item.site1
+                                }`,
                                 item.technical.a
                               )}
 
                               {renderEndpoint(
-                                `Ponta B — ${item.matchedSite2?.name || item.site2}`,
+                                `Ponta B — ${
+                                  item.matchedSite2?.name || item.site2
+                                }`,
                                 item.technical.b
                               )}
 
@@ -1568,13 +1872,16 @@ export default function CalculosPage() {
                                   <ul className="space-y-2 text-sm text-amber-800">
                                     {item.technical.warnings.map(
                                       (warning, index) => (
-                                        <li key={index}>• {warning}</li>
+                                        <li key={index}>
+                                          • {warning}
+                                        </li>
                                       )
                                     )}
                                   </ul>
                                 ) : (
                                   <p className="text-sm text-green-800">
-                                    Nenhum campo obrigatório ausente ou inválido foi identificado.
+                                    Nenhum campo obrigatório ausente ou
+                                    inválido foi identificado.
                                   </p>
                                 )}
                               </div>
@@ -1582,7 +1889,7 @@ export default function CalculosPage() {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -1596,7 +1903,8 @@ export default function CalculosPage() {
 
             <div className="border-t border-gray-200 p-4 text-xs text-gray-500">
               <MapPin size={14} className="mr-1 inline" />
-              Correspondência geográfica por coordenadas, considerando os dois sentidos do enlace.
+              Correspondência geográfica por coordenadas,
+              considerando os dois sentidos do enlace.
             </div>
           </div>
 
@@ -1608,7 +1916,8 @@ export default function CalculosPage() {
                 Os dados são interpretados localmente no navegador.
                 Nenhum resultado técnico foi gravado no Supabase.
                 Nenhum cadastro geográfico foi alterado.
-                A importação definitiva será desenvolvida em uma etapa posterior.
+                A importação definitiva será desenvolvida em uma
+                etapa posterior.
               </p>
             </div>
           </div>
@@ -1618,8 +1927,9 @@ export default function CalculosPage() {
               Estrutura do arquivo analisado
             </h3>
             <p className="text-sm text-gray-500">
-              {headers.length} colunas identificadas no cabeçalho original.
-              Os campos duplicados são preservados por posição, sem sobrescrever valores.
+              {headers.length} colunas identificadas no cabeçalho
+              original. Os campos duplicados são preservados por
+              posição, sem sobrescrever valores.
             </p>
           </div>
         </>
@@ -1634,3 +1944,4 @@ export default function CalculosPage() {
     </div>
   );
 }
+
