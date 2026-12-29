@@ -1,8 +1,8 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import type { ChangeEvent, Fragment } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import type { ChangeEvent } from "react";
 import { createClient } from "@/lib/supabase-browser";
 import {
   Calculator,
