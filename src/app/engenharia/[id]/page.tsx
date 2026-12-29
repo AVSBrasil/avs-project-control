@@ -83,8 +83,7 @@ export default function EngenhariaProjetoPage() {
         return;
       }
 
-      const projectData = projectResult.data as Project;
-      setProject(projectData);
+      setProject(projectResult.data as Project);
 
       const [
         linksResult,
@@ -199,7 +198,6 @@ export default function EngenhariaProjetoPage() {
   return (
     <div className="space-y-6">
 
-      {/* CABEÇALHO */}
       <div>
         <Link
           href="/engenharia"
@@ -218,7 +216,6 @@ export default function EngenhariaProjetoPage() {
         </p>
       </div>
 
-      {/* DADOS DO PROJETO */}
       <div className="rounded-xl border border-slate-200 bg-white p-6">
 
         <h3 className="mb-5 font-semibold text-[#123b65]">
@@ -286,7 +283,6 @@ export default function EngenhariaProjetoPage() {
 
       </div>
 
-      {/* RESUMO */}
       <div className="grid gap-4 sm:grid-cols-2">
 
         <div className="rounded-xl border bg-white p-5">
@@ -313,7 +309,6 @@ export default function EngenhariaProjetoPage() {
 
       </div>
 
-      {/* LISTA DE ENLACES */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
 
         <div className="border-b border-slate-200 px-5 py-4">
@@ -400,8 +395,8 @@ export default function EngenhariaProjetoPage() {
 
                     <div className="shrink-0">
                       <Link
-                          href={`/engenharia/${projectId}/${link.id}`}
-                          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#123b65] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#194d80]"
+                        href={`/engenharia/${projectId}/${link.id}`}
+                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#123b65] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#194d80]"
                       >
                         Ficha técnica
                         <ExternalLink size={16} />
