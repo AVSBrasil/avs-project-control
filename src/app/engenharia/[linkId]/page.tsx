@@ -82,11 +82,15 @@ const numericFields = [
 
 function toNumberOrNull(value: string) {
   if (value.trim() === "") return null;
-  return Number(value.replace(",", "."));
+
+  const number = Number(value.replace(",", "."));
+
+  return Number.isFinite(number) ? number : null;
 }
 
 export default function EngineeringLinkPage() {
   const params = useParams<{ id: string; linkId: string }>();
+
   const projectId = params.id;
   const linkId = params.linkId;
 
@@ -135,6 +139,7 @@ export default function EngineeringLinkPage() {
           .from("sites")
           .select("id, name, state, tower_height")
           .in("id", siteIds),
+
         supabase
           .from("link_engineering")
           .select("*")
@@ -168,7 +173,8 @@ export default function EngineeringLinkPage() {
           availability_percent: engineeringData.availability_percent?.toString() ?? "",
           engineering_status:
             engineeringData.engineering_status ?? "Aguardando Engenharia",
-          technical_observation: engineeringData.technical_observation ?? "",
+          technical_observation:
+            engineeringData.technical_observation ?? "",
         };
 
         setForm(loadedForm);
@@ -191,10 +197,10 @@ export default function EngineeringLinkPage() {
   }
 
   async function saveEngineering(
-    event: FormEvent<HTMLFormElement>,
-    finalStatus?: string
+    finalStatus?: string,
+    event?: FormEvent<HTMLFormElement>
   ) {
-    event.preventDefault();
+    event?.preventDefault();
 
     if (!link) return;
 
@@ -202,16 +208,44 @@ export default function EngineeringLinkPage() {
     setMessage("");
     setError("");
 
+    // CONSULTA O RESPONSÁVEL ATUAL ANTES DE SALVAR.
+    // Isso evita apagar um responsável já cadastrado.
+
+    const {
+      data: currentEngineering,
+      error: responsibleError,
+    } = await supabase
+      .from("link_engineering")
+      .select("responsible_id")
+      .eq("link_id", linkId)
+      .maybeSingle();
+
+    if (responsibleError) {
+      setError(
+        `Não foi possível verificar o responsável atual: ${responsibleError.message}`
+      );
+      setSaving(false);
+      return;
+    }
+
     const payload: Record<string, string | number | null> = {
       link_id: linkId,
+
       modulation: form.modulation || null,
       radio_manufacturer: form.radio_manufacturer || null,
       radio_model: form.radio_model || null,
       antenna_model: form.antenna_model || null,
+
       engineering_status:
         finalStatus ?? form.engineering_status,
-      technical_observation: form.technical_observation || null,
-      responsible_id: null,
+
+      technical_observation:
+        form.technical_observation || null,
+
+      // PRESERVA O RESPONSÁVEL JÁ REGISTRADO.
+      responsible_id:
+        currentEngineering?.responsible_id ?? null,
+
       updated_at: new Date().toISOString(),
     };
 
@@ -221,10 +255,14 @@ export default function EngineeringLinkPage() {
 
     const { error: saveError } = await supabase
       .from("link_engineering")
-      .upsert(payload, { onConflict: "link_id" });
+      .upsert(payload, {
+        onConflict: "link_id",
+      });
 
     if (saveError) {
-      setError(`Erro ao salvar os dados: ${saveError.message}`);
+      setError(
+        `Erro ao salvar os dados: ${saveError.message}`
+      );
     } else {
       if (finalStatus) {
         setForm((current) => ({
@@ -271,6 +309,7 @@ export default function EngineeringLinkPage() {
 
   return (
     <div className="space-y-6">
+
       <div>
         <Link
           href={`/engenharia/${projectId}`}
@@ -285,6 +324,7 @@ export default function EngineeringLinkPage() {
             <h1 className="text-2xl font-bold text-gray-900">
               Ficha Técnica do Enlace
             </h1>
+
             <p className="mt-1 text-sm text-gray-500">
               Cadastro dos parâmetros e equipamentos de engenharia.
             </p>
@@ -341,9 +381,12 @@ export default function EngineeringLinkPage() {
       </div>
 
       <form
-        onSubmit={(event) => saveEngineering(event)}
+        onSubmit={(event) =>
+          saveEngineering(undefined, event)
+        }
         className="space-y-6"
       >
+
         <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
           <h2 className="mb-5 text-lg font-semibold text-gray-900">
             1. Parâmetros de radiofrequência
@@ -408,6 +451,7 @@ export default function EngineeringLinkPage() {
               <label className="mb-2 block text-sm font-medium text-gray-700">
                 Status da engenharia
               </label>
+
               <select
                 value={form.engineering_status}
                 onChange={(event) =>
@@ -426,6 +470,7 @@ export default function EngineeringLinkPage() {
               <label className="mb-2 block text-sm font-medium text-gray-700">
                 Observações técnicas
               </label>
+
               <textarea
                 value={form.technical_observation}
                 onChange={(event) =>
@@ -468,17 +513,9 @@ export default function EngineeringLinkPage() {
           <button
             type="button"
             disabled={saving}
-            onClick={(event) => {
-              const formElement = event.currentTarget.closest("form");
-              if (formElement) {
-                saveEngineering(
-                  {
-                    preventDefault: () => {},
-                  } as FormEvent<HTMLFormElement>,
-                  "Análise concluída"
-                );
-              }
-            }}
+            onClick={() =>
+              saveEngineering("Análise concluída")
+            }
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-green-700 px-5 py-3 text-sm font-semibold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <CheckCircle2 size={18} />
@@ -510,6 +547,7 @@ function Field({
       <label className="mb-2 block text-sm font-medium text-gray-700">
         {label}
       </label>
+
       <input
         type={type}
         step={type === "number" ? "any" : undefined}
@@ -521,5 +559,3 @@ function Field({
     </div>
   );
 }
-
-
