@@ -400,7 +400,7 @@ export default function EngenhariaProjetoPage() {
 
                     <div className="shrink-0">
                       <Link
-                          href={`/engenharia/${projectId}/enlace/${link.id}`}
+                          href={`/engenharia/${projectId}/${link.id}`}
                           className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#123b65] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#194d80]"
                       >
                         Ficha técnica
