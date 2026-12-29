@@ -17,7 +17,16 @@ import {
   RefreshCw,
   Search,
   Loader2,
+  Eye,
+  Table,
+  Radio,
+  FileCheck,
+  AlertTriangle,
 } from "lucide-react";
+
+// ======================================================
+// TIPOS
+// ======================================================
 
 type Project = {
   id: string;
@@ -30,16 +39,448 @@ type Project = {
   link_count: number;
 };
 
+type RadioModel = {
+  raw: string;
+  idu: string;
+  odu: string;
+  power: string;
+  frequency: string;
+  bandwidth: string;
+  modulation: string;
+  capacity: string;
+};
+
+type CsvLink = {
+  id: number;
+  site1: string;
+  site2: string;
+  latitude1: string;
+  latitude2: string;
+  longitude1: string;
+  longitude2: string;
+  azimuth1: string;
+  azimuth2: string;
+  verticalAngle1: string;
+  verticalAngle2: string;
+  elevation1: string;
+  elevation2: string;
+  antenna1: string;
+  antenna2: string;
+  radio1: RadioModel;
+  radio2: RadioModel;
+  raw: Record<string, string>;
+  issues: string[];
+};
+
+type CsvPreview = {
+  headers: string[];
+  rows: CsvLink[];
+  delimiter: string;
+};
+
+// ======================================================
+// FUNÇÕES DE LEITURA DO CSV
+// ======================================================
+
+function normalizeHeader(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function detectDelimiter(text: string): string {
+  const firstLine =
+    text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
+
+  const delimiters = [",", ";", "\t"];
+
+  let selected = ",";
+  let highestCount = -1;
+
+  for (const delimiter of delimiters) {
+    let count = 0;
+    let insideQuotes = false;
+
+    for (let i = 0; i < firstLine.length; i++) {
+      const char = firstLine[i];
+
+      if (char === '"') {
+        if (insideQuotes && firstLine[i + 1] === '"') {
+          i++;
+        } else {
+          insideQuotes = !insideQuotes;
+        }
+      } else if (char === delimiter && !insideQuotes) {
+        count++;
+      }
+    }
+
+    if (count > highestCount) {
+      highestCount = count;
+      selected = delimiter;
+    }
+  }
+
+  return selected;
+}
+
+function parseCsv(text: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let value = "";
+  let insideQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+
+    if (char === '"') {
+      if (insideQuotes && text[i + 1] === '"') {
+        value += '"';
+        i++;
+      } else {
+        insideQuotes = !insideQuotes;
+      }
+    } else if (char === delimiter && !insideQuotes) {
+      row.push(value.trim());
+      value = "";
+    } else if (
+      (char === "\n" || char === "\r") &&
+      !insideQuotes
+    ) {
+      if (char === "\r" && text[i + 1] === "\n") {
+        i++;
+      }
+
+      row.push(value.trim());
+
+      if (row.some((cell) => cell !== "")) {
+        rows.push(row);
+      }
+
+      row = [];
+      value = "";
+    } else {
+      value += char;
+    }
+  }
+
+  row.push(value.trim());
+
+  if (row.some((cell) => cell !== "")) {
+    rows.push(row);
+  }
+
+  return rows;
+}
+
+// ======================================================
+// LOCALIZAÇÃO DAS COLUNAS
+// ======================================================
+
+function getColumn(
+  headers: string[],
+  row: string[],
+  aliases: string[]
+): string {
+  const normalizedAliases = aliases.map(normalizeHeader);
+
+  const index = headers.findIndex((header) => {
+    const normalized = normalizeHeader(header);
+
+    return normalizedAliases.some(
+      (alias) =>
+        normalized === alias || normalized.includes(alias)
+    );
+  });
+
+  return index >= 0 ? row[index] ?? "" : "";
+}
+
+function getRadioColumn(
+  headers: string[],
+  row: string[],
+  side: "1" | "2"
+): string {
+  const possibleHeaders = [
+    `radiomodel${side}`,
+    `radiotype${side}`,
+    `equipment${side}`,
+    `systemmodel${side}`,
+    `model${side}`,
+  ];
+
+  const result = getColumn(headers, row, possibleHeaders);
+
+  if (result) return result;
+
+  // Procura automaticamente um identificador de rádio
+  // nos demais campos do CSV.
+  const candidates = row.filter((value) =>
+    /\bCTR[A-Z0-9_-]*\b/i.test(value)
+  );
+
+  return candidates[side === "1" ? 0 : 1] ?? "";
+}
+
+// ======================================================
+// INTERPRETAÇÃO DOS EQUIPAMENTOS
+// ======================================================
+
+function interpretRadioModel(model: string): RadioModel {
+  const raw = model.trim();
+
+  const result: RadioModel = {
+    raw,
+    idu: "",
+    odu: "",
+    power: "",
+    frequency: "",
+    bandwidth: "",
+    modulation: "",
+    capacity: "",
+  };
+
+  if (!raw) return result;
+
+  // IDU
+  if (/\bCTR/i.test(raw)) {
+    result.idu = "CTR";
+  }
+
+  // ODU: 6V2 = 600 V2
+  if (/6V2/i.test(raw)) {
+    result.odu = "600 V2";
+  } else {
+    const oduMatch = raw.match(
+      /(?:ODU)?\s*(\d{2,4}\s*V\d+)/i
+    );
+
+    if (oduMatch) {
+      result.odu = oduMatch[1].replace(/\s+/g, " ");
+    }
+  }
+
+  // Potência
+  if (/HIGH\s*POWER/i.test(raw) || /H\d{1,2}_/i.test(raw)) {
+    result.power = "High Power";
+  }
+
+  // Frequência
+  const frequencyMatch = raw.match(/H(\d{1,2})(?:_|$)/i);
+
+  if (frequencyMatch) {
+    result.frequency = `${frequencyMatch[1]} GHz`;
+  }
+
+  // Largura de banda
+  const bandwidthMatch = raw.match(/(\d+(?:[.,]\d+)?)\s*M(?:HZ)?/i);
+
+  if (bandwidthMatch) {
+    result.bandwidth = `${bandwidthMatch[1].replace(",", ".")} MHz`;
+  }
+
+  // Modulação
+  const modulationMatch = raw.match(
+    /(\d+)\s*Q(?:AM)?/i
+  );
+
+  if (modulationMatch) {
+    result.modulation = `${modulationMatch[1]} QAM`;
+  }
+
+  // Capacidade após a modulação
+  const capacityMatch = raw.match(
+    /\d+\s*Q(?:AM)?\s+(\d+(?:[.,]\d+)?)/i
+  );
+
+  if (capacityMatch) {
+    result.capacity = `${capacityMatch[1].replace(",", ".")} Mbps`;
+  }
+
+  return result;
+}
+
+// ======================================================
+// CONVERSÃO DOS REGISTROS
+// ======================================================
+
+function createPreview(
+  csvText: string
+): CsvPreview {
+  const delimiter = detectDelimiter(csvText);
+
+  const parsed = parseCsv(
+    csvText.replace(/^\uFEFF/, ""),
+    delimiter
+  );
+
+  if (parsed.length < 2) {
+    throw new Error(
+      "O CSV não possui registros suficientes para importação."
+    );
+  }
+
+  const headers = parsed[0].map((header) => header.trim());
+
+  const normalizedHeaders = headers.map(normalizeHeader);
+
+  if (
+    !normalizedHeaders.some((header) =>
+      header.includes("sitename1")
+    ) ||
+    !normalizedHeaders.some((header) =>
+      header.includes("sitename2")
+    )
+  ) {
+    throw new Error(
+      "Não foram identificadas as colunas Site name 1 e Site name 2. Verifique se o arquivo foi exportado pelo Pathloss."
+    );
+  }
+
+  const rows: CsvLink[] = parsed
+    .slice(1)
+    .map((values, index) => {
+      const raw: Record<string, string> = {};
+
+      headers.forEach((header, columnIndex) => {
+        raw[header] = values[columnIndex] ?? "";
+      });
+
+      const site1 = getColumn(headers, values, [
+        "sitename1",
+        "site1",
+      ]);
+
+      const site2 = getColumn(headers, values, [
+        "sitename2",
+        "site2",
+      ]);
+
+      const radioRaw1 = getRadioColumn(
+        headers,
+        values,
+        "1"
+      );
+
+      const radioRaw2 = getRadioColumn(
+        headers,
+        values,
+        "2"
+      );
+
+      const issues: string[] = [];
+
+      if (!site1) issues.push("Site 1 não identificado");
+      if (!site2) issues.push("Site 2 não identificado");
+
+      if (!radioRaw1 && !radioRaw2) {
+        issues.push("Modelo de rádio não identificado");
+      }
+
+      return {
+        id: index + 1,
+        site1,
+        site2,
+
+        latitude1: getColumn(headers, values, [
+          "latitude1",
+          "lat1",
+        ]),
+        latitude2: getColumn(headers, values, [
+          "latitude2",
+          "lat2",
+        ]),
+
+        longitude1: getColumn(headers, values, [
+          "longitude1",
+          "long1",
+          "lon1",
+        ]),
+        longitude2: getColumn(headers, values, [
+          "longitude2",
+          "long2",
+          "lon2",
+        ]),
+
+        azimuth1: getColumn(headers, values, [
+          "trueazimuth1",
+          "azimuth1",
+        ]),
+        azimuth2: getColumn(headers, values, [
+          "trueazimuth2",
+          "azimuth2",
+        ]),
+
+        verticalAngle1: getColumn(headers, values, [
+          "verticalangle1",
+          "vertical1",
+        ]),
+        verticalAngle2: getColumn(headers, values, [
+          "verticalangle2",
+          "vertical2",
+        ]),
+
+        elevation1: getColumn(headers, values, [
+          "elevation1",
+        ]),
+        elevation2: getColumn(headers, values, [
+          "elevation2",
+        ]),
+
+        antenna1: getColumn(headers, values, [
+          "antennamodel1",
+          "antenna1",
+        ]),
+        antenna2: getColumn(headers, values, [
+          "antennamodel2",
+          "antenna2",
+        ]),
+
+        radio1: interpretRadioModel(radioRaw1),
+        radio2: interpretRadioModel(radioRaw2),
+
+        raw,
+        issues,
+      };
+    })
+    .filter((row) => row.site1 || row.site2);
+
+  if (rows.length === 0) {
+    throw new Error(
+      "Nenhum enlace válido foi encontrado no arquivo."
+    );
+  }
+
+  return {
+    headers,
+    rows,
+    delimiter,
+  };
+}
+
+// ======================================================
+// COMPONENTE PRINCIPAL
+// ======================================================
+
 export default function CalculosPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [file, setFile] = useState<File | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [reading, setReading] = useState(false);
+
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  const [preview, setPreview] = useState<CsvPreview | null>(null);
+
+  // ====================================================
   // CARREGAR PROJETOS DO SUPABASE
+  // ====================================================
+
   useEffect(() => {
     let active = true;
 
@@ -61,7 +502,6 @@ export default function CalculosPage() {
         if (projectError) throw projectError;
 
         const rows = projectData ?? [];
-
         const ids = rows.map((p) => p.id);
 
         let clientsById: Record<string, string> = {};
@@ -104,7 +544,6 @@ export default function CalculosPage() {
         }));
 
         setProjects(formattedProjects);
-
       } catch (err) {
         console.error("Erro ao carregar projetos:", err);
 
@@ -127,13 +566,17 @@ export default function CalculosPage() {
     };
   }, []);
 
-  // IMPORTAÇÃO DO ARQUIVO
-  function handleFileChange(
+  // ====================================================
+  // LEITURA DO ARQUIVO
+  // ====================================================
+
+  async function handleFileChange(
     event: ChangeEvent<HTMLInputElement>
   ) {
     const selectedFile = event.target.files?.[0];
 
     setMessage("");
+    setPreview(null);
 
     if (!selectedFile) return;
 
@@ -145,10 +588,38 @@ export default function CalculosPage() {
     }
 
     setFile(selectedFile);
+    setReading(true);
+
+    try {
+      const buffer = await selectedFile.arrayBuffer();
+
+      let csvText = new TextDecoder("utf-8").decode(buffer);
+
+      // Compatibilidade com arquivos ANSI / Windows-1252
+      if (csvText.includes("\uFFFD")) {
+        csvText = new TextDecoder("windows-1252").decode(buffer);
+      }
+
+      const result = createPreview(csvText);
+
+      setPreview(result);
+    } catch (err) {
+      console.error("Erro na leitura do CSV:", err);
+
+      setPreview(null);
+      setMessage(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível interpretar o arquivo CSV."
+      );
+    } finally {
+      setReading(false);
+    }
   }
 
   function clearFile() {
     setFile(null);
+    setPreview(null);
     setMessage("");
 
     const input = document.getElementById(
@@ -162,10 +633,22 @@ export default function CalculosPage() {
     (project) => project.id === projectId
   );
 
+  const totalRows = preview?.rows.length ?? 0;
+
+  const rowsWithIssues =
+    preview?.rows.filter((row) => row.issues.length > 0).length ?? 0;
+
+  const validRows = totalRows - rowsWithIssues;
+
+  // ====================================================
+  // EXIBIÇÃO
+  // ====================================================
+
   return (
     <div className="space-y-6">
 
       {/* CABEÇALHO */}
+
       <div className="flex items-center gap-3">
         <div className="rounded-xl bg-blue-100 p-3">
           <Calculator className="h-6 w-6 text-[#123b65]" />
@@ -183,6 +666,7 @@ export default function CalculosPage() {
       </div>
 
       {/* INDICADORES */}
+
       <div className="grid gap-4 sm:grid-cols-3">
 
         <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -209,7 +693,11 @@ export default function CalculosPage() {
           </div>
 
           <p className="mt-3 text-lg font-semibold text-slate-800">
-            {file ? "Arquivo selecionado" : "Não selecionado"}
+            {reading
+              ? "Lendo arquivo..."
+              : file
+                ? "Arquivo selecionado"
+                : "Não selecionado"}
           </p>
         </div>
 
@@ -222,15 +710,14 @@ export default function CalculosPage() {
           </div>
 
           <p className="mt-3 text-lg font-semibold text-slate-800">
-            {selectedProject
-              ? selectedProject.link_count
-              : "—"}
+            {selectedProject ? selectedProject.link_count : "—"}
           </p>
         </div>
 
       </div>
 
-      {/* SELEÇÃO DO PROJETO */}
+      {/* 1. SELEÇÃO DO PROJETO */}
+
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
 
         <div className="mb-5 flex items-center gap-3">
@@ -261,9 +748,7 @@ export default function CalculosPage() {
               Erro ao carregar projetos
             </div>
 
-            <p className="mt-2 text-sm text-red-600">
-              {error}
-            </p>
+            <p className="mt-2 text-sm text-red-600">{error}</p>
           </div>
         ) : projects.length === 0 ? (
           <div className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
@@ -283,13 +768,12 @@ export default function CalculosPage() {
                 onChange={(event) => {
                   setProjectId(event.target.value);
                   setFile(null);
+                  setPreview(null);
                   setMessage("");
                 }}
                 className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               >
-                <option value="">
-                  Selecione um projeto...
-                </option>
+                <option value="">Selecione um projeto...</option>
 
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
@@ -328,7 +812,8 @@ export default function CalculosPage() {
 
       </section>
 
-      {/* IMPORTAÇÃO */}
+      {/* 2. IMPORTAÇÃO */}
+
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
 
         <div className="mb-5 flex items-center gap-3">
@@ -370,7 +855,7 @@ export default function CalculosPage() {
             type="file"
             accept=".csv,text/csv"
             onChange={handleFileChange}
-            disabled={!projectId}
+            disabled={!projectId || reading}
             className="hidden"
           />
         </label>
@@ -400,6 +885,7 @@ export default function CalculosPage() {
             <button
               type="button"
               onClick={clearFile}
+              disabled={reading}
               className="rounded-lg p-2 text-slate-500 hover:bg-white hover:text-red-600"
               title="Remover arquivo"
             >
@@ -408,23 +894,343 @@ export default function CalculosPage() {
           </div>
         )}
 
+        {reading && (
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            Lendo e interpretando os dados do Pathloss...
+          </div>
+        )}
+
         {message && (
-          <div className="mt-4 flex items-center gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-            <AlertCircle className="h-4 w-4" />
+          <div className="mt-4 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             {message}
           </div>
         )}
 
       </section>
 
-      {/* REGRAS */}
+      {/* 3. PRÉVIA DA IMPORTAÇÃO */}
+
+      {preview && (
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+
+          <div className="border-b border-slate-200 p-6">
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="rounded-lg bg-blue-50 p-2">
+                  <Eye className="h-5 w-5 text-[#123b65]" />
+                </div>
+
+                <div>
+                  <h3 className="font-semibold text-slate-800">
+                    3. Prévia da importação
+                  </h3>
+
+                  <p className="text-sm text-slate-500">
+                    Dados interpretados do arquivo CSV.
+                  </p>
+                </div>
+              </div>
+
+              <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+                Leitura concluída
+              </span>
+            </div>
+
+            <div className="mt-5 grid gap-3 sm:grid-cols-3">
+
+              <div className="rounded-lg border border-slate-200 p-4">
+                <div className="flex items-center gap-2 text-slate-500">
+                  <Radio className="h-4 w-4" />
+                  <span className="text-xs">Enlaces encontrados</span>
+                </div>
+
+                <p className="mt-2 text-2xl font-bold text-slate-800">
+                  {totalRows}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+                <div className="flex items-center gap-2 text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span className="text-xs">Sem inconsistências básicas</span>
+                </div>
+
+                <p className="mt-2 text-2xl font-bold text-emerald-800">
+                  {validRows}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                <div className="flex items-center gap-2 text-amber-700">
+                  <AlertTriangle className="h-4 w-4" />
+                  <span className="text-xs">Com inconsistências</span>
+                </div>
+
+                <p className="mt-2 text-2xl font-bold text-amber-800">
+                  {rowsWithIssues}
+                </p>
+              </div>
+
+            </div>
+          </div>
+
+          {/* TABELA DE ENLACES */}
+
+          <div className="border-b border-slate-200 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <Table className="h-5 w-5 text-[#123b65]" />
+
+              <h4 className="font-semibold text-slate-800">
+                Enlaces identificados
+              </h4>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1050px] border-collapse text-left text-sm">
+
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500">
+                    <th className="px-3 py-3">#</th>
+                    <th className="px-3 py-3">Site 1</th>
+                    <th className="px-3 py-3">Site 2</th>
+                    <th className="px-3 py-3">Rádio 1</th>
+                    <th className="px-3 py-3">Rádio 2</th>
+                    <th className="px-3 py-3">Modulação</th>
+                    <th className="px-3 py-3">Capacidade</th>
+                    <th className="px-3 py-3">Situação</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {preview.rows.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="border-b border-slate-100 hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-3 text-slate-500">
+                        {row.id}
+                      </td>
+
+                      <td className="px-3 py-3 font-medium text-slate-800">
+                        {row.site1 || "—"}
+                      </td>
+
+                      <td className="px-3 py-3 font-medium text-slate-800">
+                        {row.site2 || "—"}
+                      </td>
+
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio1.raw || "—"}
+                      </td>
+
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio2.raw || "—"}
+                      </td>
+
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio1.modulation || row.radio2.modulation || "—"}
+                      </td>
+
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio1.capacity || row.radio2.capacity || "—"}
+                      </td>
+
+                      <td className="px-3 py-3">
+                        {row.issues.length === 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Identificado
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-700">
+                            <AlertTriangle className="h-3 w-3" />
+                            Verificar
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+
+              </table>
+            </div>
+          </div>
+
+          {/* DETALHAMENTO TÉCNICO */}
+
+          <div className="p-6">
+            <h4 className="mb-4 font-semibold text-slate-800">
+              Detalhamento técnico dos enlaces
+            </h4>
+
+            <div className="space-y-4">
+              {preview.rows.map((row) => (
+                <details
+                  key={row.id}
+                  className="group rounded-lg border border-slate-200"
+                >
+                  <summary className="cursor-pointer list-none p-4 hover:bg-slate-50">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-800">
+                          {row.site1} → {row.site2}
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          Enlace {row.id}
+                        </p>
+                      </div>
+
+                      <span className="text-xs text-blue-700">
+                        Ver parâmetros técnicos +
+                      </span>
+                    </div>
+                  </summary>
+
+                  <div className="border-t border-slate-200 bg-slate-50 p-4">
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+
+                      {[row.radio1, row.radio2].map((radio, index) => (
+                        <div key={index} className="rounded-lg border border-slate-200 bg-white p-4">
+                          <h5 className="mb-3 text-sm font-semibold text-slate-800">
+                            Equipamento — Site {index + 1}
+                          </h5>
+
+                          <div className="space-y-2 text-xs">
+                            {[
+                              ["Modelo original", radio.raw],
+                              ["IDU", radio.idu],
+                              ["ODU", radio.odu],
+                              ["Potência", radio.power],
+                              ["Frequência", radio.frequency],
+                              ["Largura de banda", radio.bandwidth],
+                              ["Modulação", radio.modulation],
+                              ["Capacidade", radio.capacity],
+                            ].map(([label, value]) => (
+                              <div key={label} className="flex justify-between gap-3 border-b border-slate-100 pb-2">
+                                <span className="text-slate-500">{label}</span>
+                                <span className="text-right font-medium text-slate-800">
+                                  {value || "Não identificado"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+
+                    </div>
+
+                    <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
+                      <h5 className="mb-3 text-sm font-semibold text-slate-800">
+                        Parâmetros dos sites
+                      </h5>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+
+                        <div>
+                          <p className="mb-2 text-xs font-semibold text-slate-700">
+                            Site 1 — {row.site1}
+                          </p>
+
+                          <div className="space-y-1 text-xs text-slate-600">
+                            <p>Latitude: {row.latitude1 || "—"}</p>
+                            <p>Longitude: {row.longitude1 || "—"}</p>
+                            <p>Azimute: {row.azimuth1 || "—"}</p>
+                            <p>Ângulo vertical: {row.verticalAngle1 || "—"}</p>
+                            <p>Elevação: {row.elevation1 || "—"}</p>
+                            <p>Antena: {row.antenna1 || "—"}</p>
+                          </div>
+                        </div>
+
+                        <div>
+                          <p className="mb-2 text-xs font-semibold text-slate-700">
+                            Site 2 — {row.site2}
+                          </p>
+
+                          <div className="space-y-1 text-xs text-slate-600">
+                            <p>Latitude: {row.latitude2 || "—"}</p>
+                            <p>Longitude: {row.longitude2 || "—"}</p>
+                            <p>Azimute: {row.azimuth2 || "—"}</p>
+                            <p>Ângulo vertical: {row.verticalAngle2 || "—"}</p>
+                            <p>Elevação: {row.elevation2 || "—"}</p>
+                            <p>Antena: {row.antenna2 || "—"}</p>
+                          </div>
+                        </div>
+
+                      </div>
+                    </div>
+
+                    {row.issues.length > 0 && (
+                      <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                        <p className="mb-2 text-xs font-semibold text-amber-800">
+                          Pontos que precisam de verificação
+                        </p>
+
+                        {row.issues.map((issue) => (
+                          <p key={issue} className="text-xs text-amber-700">
+                            • {issue}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    <details className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                      <summary className="cursor-pointer text-xs font-medium text-blue-700">
+                        Consultar todas as colunas originais do CSV
+                      </summary>
+
+                      <div className="mt-3 space-y-2">
+                        {Object.entries(row.raw).map(([key, value]) => (
+                          <div key={key} className="grid grid-cols-2 gap-3 border-b border-slate-100 pb-2 text-xs">
+                            <span className="text-slate-500">{key}</span>
+                            <span className="break-all text-slate-800">{value || "—"}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+
+                  </div>
+                </details>
+              ))}
+            </div>
+          </div>
+
+          {/* SEGURANÇA */}
+
+          <div className="border-t border-blue-200 bg-blue-50 p-5">
+            <div className="flex items-start gap-3">
+              <FileCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
+
+              <div>
+                <h4 className="font-semibold text-blue-900">
+                  Prévia concluída — nenhuma gravação realizada
+                </h4>
+
+                <p className="mt-1 text-sm text-blue-800">
+                  Os dados foram lidos e interpretados somente no navegador.
+                  Nenhum enlace, cálculo ou revisão foi inserido ou atualizado
+                  no Supabase.
+                </p>
+              </div>
+            </div>
+          </div>
+
+        </section>
+      )}
+
+      {/* 4. REGRAS DE ATUALIZAÇÃO */}
+
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
 
         <div className="mb-5 flex items-center gap-3">
           <RefreshCw className="h-5 w-5 text-[#123b65]" />
 
           <h3 className="font-semibold text-slate-800">
-            3. Regras de atualização
+            4. Regras de atualização
           </h3>
         </div>
 
@@ -432,10 +1238,12 @@ export default function CalculosPage() {
 
           <div className="flex items-start gap-3 rounded-lg bg-slate-50 p-3">
             <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-600" />
+
             <div>
               <p className="text-sm font-medium text-slate-800">
                 Enlaces sem alteração
               </p>
+
               <p className="text-xs text-slate-500">
                 Manter a revisão atual.
               </p>
@@ -444,10 +1252,12 @@ export default function CalculosPage() {
 
           <div className="flex items-start gap-3 rounded-lg bg-slate-50 p-3">
             <RefreshCw className="mt-0.5 h-5 w-5 text-blue-600" />
+
             <div>
               <p className="text-sm font-medium text-slate-800">
                 Enlaces com alteração
               </p>
+
               <p className="text-xs text-slate-500">
                 Criar nova revisão e preservar o histórico.
               </p>
@@ -456,10 +1266,12 @@ export default function CalculosPage() {
 
           <div className="flex items-start gap-3 rounded-lg bg-slate-50 p-3">
             <AlertCircle className="mt-0.5 h-5 w-5 text-amber-600" />
+
             <div>
               <p className="text-sm font-medium text-slate-800">
                 Enlaces ausentes no CSV
               </p>
+
               <p className="text-xs text-slate-500">
                 Manter a revisão atual e sinalizar como não encontrado.
               </p>
@@ -471,19 +1283,21 @@ export default function CalculosPage() {
       </section>
 
       {/* INFORMAÇÃO */}
+
       <section className="rounded-xl border border-blue-200 bg-blue-50 p-5">
         <div className="flex items-start gap-3">
           <AlertCircle className="mt-0.5 h-5 w-5 text-blue-700" />
 
           <div>
             <h3 className="font-semibold text-blue-900">
-              Próxima etapa
+              Importação restrita ao projeto selecionado
             </h3>
 
             <p className="mt-1 text-sm text-blue-800">
-              Implementar a leitura do CSV, identificação dos enlaces,
-              comparação dos parâmetros técnicos e geração das revisões.
-              A atualização ficará restrita ao projeto selecionado.
+              A leitura considera todos os enlaces do arquivo. Na etapa
+              seguinte, a comparação e as revisões serão vinculadas
+              exclusivamente ao projeto selecionado, preservando o histórico
+              dos demais projetos.
             </p>
           </div>
         </div>
