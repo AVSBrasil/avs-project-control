@@ -90,6 +90,10 @@ function normalizeHeader(value: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
+// ======================================================
+// IDENTIFICAR SEPARADOR DO CSV
+// ======================================================
+
 function detectDelimiter(text: string): string {
   const firstLine =
     text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
@@ -125,6 +129,10 @@ function detectDelimiter(text: string): string {
 
   return selected;
 }
+
+// ======================================================
+// INTERPRETAR REGISTROS CSV
+// ======================================================
 
 function parseCsv(text: string, delimiter: string): string[][] {
   const rows: string[][] = [];
@@ -185,43 +193,41 @@ function getColumn(
   aliases: string[]
 ): string {
   const normalizedAliases = aliases.map(normalizeHeader);
+  const normalizedHeaders = headers.map(normalizeHeader);
 
-  const index = headers.findIndex((header) => {
-    const normalized = normalizeHeader(header);
+  // Primeiro: correspondência exata
+  let index = normalizedHeaders.findIndex((header) =>
+    normalizedAliases.includes(header)
+  );
 
-    return normalizedAliases.some(
-      (alias) =>
-        normalized === alias || normalized.includes(alias)
+  // Segundo: correspondência parcial pelo início do cabeçalho
+  if (index < 0) {
+    index = normalizedHeaders.findIndex((header) =>
+      normalizedAliases.some((alias) =>
+        header.startsWith(alias)
+      )
     );
-  });
+  }
 
   return index >= 0 ? row[index] ?? "" : "";
 }
+
+// ======================================================
+// IDENTIFICAR RADIO MODEL 1 E RADIO MODEL 2
+// ======================================================
 
 function getRadioColumn(
   headers: string[],
   row: string[],
   side: "1" | "2"
 ): string {
-  const possibleHeaders = [
-    `radiomodel${side}`,
-    `radiotype${side}`,
-    `equipment${side}`,
-    `systemmodel${side}`,
-    `model${side}`,
-  ];
+  const target = `radiomodel${side}`;
 
-  const result = getColumn(headers, row, possibleHeaders);
-
-  if (result) return result;
-
-  // Procura automaticamente um identificador de rádio
-  // nos demais campos do CSV.
-  const candidates = row.filter((value) =>
-    /\bCTR[A-Z0-9_-]*\b/i.test(value)
+  const index = headers.findIndex(
+    (header) => normalizeHeader(header) === target
   );
 
-  return candidates[side === "1" ? 0 : 1] ?? "";
+  return index >= 0 ? row[index] ?? "" : "";
 }
 
 // ======================================================
@@ -244,59 +250,98 @@ function interpretRadioModel(model: string): RadioModel {
 
   if (!raw) return result;
 
+  // ----------------------------------------------------
   // IDU
-  if (/\bCTR/i.test(raw)) {
+  // Exemplo: CTRE6v2H18_28M 128Q 158
+  // IDU = CTR
+  // ----------------------------------------------------
+
+  if (/^CTR/i.test(raw)) {
     result.idu = "CTR";
   }
 
-  // ODU: 6V2 = 600 V2
-  if (/6V2/i.test(raw)) {
-    result.odu = "600 V2";
-  } else {
-    const oduMatch = raw.match(
-      /(?:ODU)?\s*(\d{2,4}\s*V\d+)/i
-    );
+  // ----------------------------------------------------
+  // ODU
+  // 6v2 = 600 V2
+  // ----------------------------------------------------
 
-    if (oduMatch) {
-      result.odu = oduMatch[1].replace(/\s+/g, " ");
+  const oduMatch = raw.match(/(\d+)\s*[vV]\s*(\d+)/);
+
+  if (oduMatch) {
+    const oduCode =
+      `${oduMatch[1]}V${oduMatch[2]}`.toUpperCase();
+
+    if (oduCode === "6V2") {
+      result.odu = "600 V2";
+    } else {
+      result.odu =
+        `${oduMatch[1]} V${oduMatch[2]}`;
     }
   }
 
-  // Potência
-  if (/HIGH\s*POWER/i.test(raw) || /H\d{1,2}_/i.test(raw)) {
+  // ----------------------------------------------------
+  // POTÊNCIA
+  // H = High Power
+  // ----------------------------------------------------
+
+  if (/H\d{1,2}_/i.test(raw)) {
     result.power = "High Power";
   }
 
-  // Frequência
-  const frequencyMatch = raw.match(/H(\d{1,2})(?:_|$)/i);
+  // ----------------------------------------------------
+  // FREQUÊNCIA CENTRAL
+  // H18 = 18 GHz
+  // H7 = 7 GHz
+  // ----------------------------------------------------
+
+  const frequencyMatch = raw.match(/H(\d{1,2})_/i);
 
   if (frequencyMatch) {
     result.frequency = `${frequencyMatch[1]} GHz`;
   }
 
-  // Largura de banda
-  const bandwidthMatch = raw.match(/(\d+(?:[.,]\d+)?)\s*M(?:HZ)?/i);
+  // ----------------------------------------------------
+  // LARGURA DE BANDA
+  // 28M = 28 MHz
+  // ----------------------------------------------------
+
+  const bandwidthMatch = raw.match(
+    /_(\d+(?:[.,]\d+)?)M/i
+  );
 
   if (bandwidthMatch) {
-    result.bandwidth = `${bandwidthMatch[1].replace(",", ".")} MHz`;
+    result.bandwidth =
+      `${bandwidthMatch[1].replace(",", ".")} MHz`;
   }
 
-  // Modulação
+  // ----------------------------------------------------
+  // MODULAÇÃO
+  // 128Q = 128 QAM
+  // 256Q = 256 QAM
+  // ----------------------------------------------------
+
   const modulationMatch = raw.match(
     /(\d+)\s*Q(?:AM)?/i
   );
 
   if (modulationMatch) {
-    result.modulation = `${modulationMatch[1]} QAM`;
+    result.modulation =
+      `${modulationMatch[1]} QAM`;
   }
 
-  // Capacidade após a modulação
+  // ----------------------------------------------------
+  // CAPACIDADE
+  // Aceita 158 ou 158M
+  // Sempre exibe em Mbps
+  // ----------------------------------------------------
+
   const capacityMatch = raw.match(
-    /\d+\s*Q(?:AM)?\s+(\d+(?:[.,]\d+)?)/i
+    /\d+\s*Q(?:AM)?\s+(\d+(?:[.,]\d+)?)\s*M?/i
   );
 
   if (capacityMatch) {
-    result.capacity = `${capacityMatch[1].replace(",", ".")} Mbps`;
+    result.capacity =
+      `${capacityMatch[1].replace(",", ".")} Mbps`;
   }
 
   return result;
@@ -306,15 +351,12 @@ function interpretRadioModel(model: string): RadioModel {
 // CONVERSÃO DOS REGISTROS
 // ======================================================
 
-function createPreview(
-  csvText: string
-): CsvPreview {
-  const delimiter = detectDelimiter(csvText);
+function createPreview(csvText: string): CsvPreview {
+  const cleanText = csvText.replace(/^\uFEFF/, "");
 
-  const parsed = parseCsv(
-    csvText.replace(/^\uFEFF/, ""),
-    delimiter
-  );
+  const delimiter = detectDelimiter(cleanText);
+
+  const parsed = parseCsv(cleanText, delimiter);
 
   if (parsed.length < 2) {
     throw new Error(
@@ -326,16 +368,26 @@ function createPreview(
 
   const normalizedHeaders = headers.map(normalizeHeader);
 
+  // Verificar os cabeçalhos obrigatórios
   if (
-    !normalizedHeaders.some((header) =>
-      header.includes("sitename1")
-    ) ||
-    !normalizedHeaders.some((header) =>
-      header.includes("sitename2")
-    )
+    !normalizedHeaders.includes("sitename1") ||
+    !normalizedHeaders.includes("sitename2")
   ) {
     throw new Error(
       "Não foram identificadas as colunas Site name 1 e Site name 2. Verifique se o arquivo foi exportado pelo Pathloss."
+    );
+  }
+
+  // Verificar colunas de rádio
+  const hasRadio1 =
+    normalizedHeaders.includes("radiomodel1");
+
+  const hasRadio2 =
+    normalizedHeaders.includes("radiomodel2");
+
+  if (!hasRadio1 || !hasRadio2) {
+    throw new Error(
+      "Não foram identificadas as colunas Radio model 1 e Radio model 2 no arquivo."
     );
   }
 
@@ -348,15 +400,21 @@ function createPreview(
         raw[header] = values[columnIndex] ?? "";
       });
 
+      // ------------------------------------------------
+      // SITES
+      // ------------------------------------------------
+
       const site1 = getColumn(headers, values, [
         "sitename1",
-        "site1",
       ]);
 
       const site2 = getColumn(headers, values, [
         "sitename2",
-        "site2",
       ]);
+
+      // ------------------------------------------------
+      // RÁDIOS
+      // ------------------------------------------------
 
       const radioRaw1 = getRadioColumn(
         headers,
@@ -370,76 +428,105 @@ function createPreview(
         "2"
       );
 
+      const radio1 = interpretRadioModel(radioRaw1);
+      const radio2 = interpretRadioModel(radioRaw2);
+
       const issues: string[] = [];
 
-      if (!site1) issues.push("Site 1 não identificado");
-      if (!site2) issues.push("Site 2 não identificado");
-
-      if (!radioRaw1 && !radioRaw2) {
-        issues.push("Modelo de rádio não identificado");
+      if (!site1) {
+        issues.push("Site 1 não identificado");
       }
+
+      if (!site2) {
+        issues.push("Site 2 não identificado");
+      }
+
+      if (!radioRaw1) {
+        issues.push("Radio model 1 não identificado");
+      }
+
+      if (!radioRaw2) {
+        issues.push("Radio model 2 não identificado");
+      }
+
+      if (radioRaw1 && !radio1.idu) {
+        issues.push("IDU do rádio 1 não identificada");
+      }
+
+      if (radioRaw2 && !radio2.idu) {
+        issues.push("IDU do rádio 2 não identificada");
+      }
+
+      if (radioRaw1 && !radio1.capacity) {
+        issues.push("Capacidade do rádio 1 não identificada");
+      }
+
+      if (radioRaw2 && !radio2.capacity) {
+        issues.push("Capacidade do rádio 2 não identificada");
+      }
+
+      // ------------------------------------------------
+      // DADOS DOS SITES
+      // ------------------------------------------------
 
       return {
         id: index + 1,
+
         site1,
         site2,
 
         latitude1: getColumn(headers, values, [
           "latitude1",
-          "lat1",
         ]),
+
         latitude2: getColumn(headers, values, [
           "latitude2",
-          "lat2",
         ]),
 
         longitude1: getColumn(headers, values, [
           "longitude1",
-          "long1",
-          "lon1",
         ]),
+
         longitude2: getColumn(headers, values, [
           "longitude2",
-          "long2",
-          "lon2",
         ]),
 
         azimuth1: getColumn(headers, values, [
           "trueazimuth1",
-          "azimuth1",
         ]),
+
         azimuth2: getColumn(headers, values, [
           "trueazimuth2",
-          "azimuth2",
         ]),
 
         verticalAngle1: getColumn(headers, values, [
           "verticalangle1",
-          "vertical1",
         ]),
+
         verticalAngle2: getColumn(headers, values, [
           "verticalangle2",
-          "vertical2",
         ]),
 
         elevation1: getColumn(headers, values, [
+          "elevationm1",
           "elevation1",
         ]),
+
         elevation2: getColumn(headers, values, [
+          "elevationm2",
           "elevation2",
         ]),
 
         antenna1: getColumn(headers, values, [
           "antennamodel1",
-          "antenna1",
-        ]),
-        antenna2: getColumn(headers, values, [
-          "antennamodel2",
-          "antenna2",
         ]),
 
-        radio1: interpretRadioModel(radioRaw1),
-        radio2: interpretRadioModel(radioRaw2),
+        antenna2: getColumn(headers, values, [
+          "antennamodel2",
+        ]),
+
+        radio1,
+        radio2,
 
         raw,
         issues,
@@ -475,7 +562,8 @@ export default function CalculosPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const [preview, setPreview] = useState<CsvPreview | null>(null);
+  const [preview, setPreview] =
+    useState<CsvPreview | null>(null);
 
   // ====================================================
   // CARREGAR PROJETOS DO SUPABASE
@@ -491,13 +579,15 @@ export default function CalculosPage() {
 
         const supabase = createClient();
 
-        const { data: projectData, error: projectError } =
-          await supabase
-            .from("projects")
-            .select(
-              "id, project_number, requester, state, status, client_id"
-            )
-            .order("created_at", { ascending: false });
+        const {
+          data: projectData,
+          error: projectError,
+        } = await supabase
+          .from("projects")
+          .select(
+            "id, project_number, requester, state, status, client_id"
+          )
+          .order("created_at", { ascending: false });
 
         if (projectError) throw projectError;
 
@@ -508,10 +598,12 @@ export default function CalculosPage() {
         let linksByProject: Record<string, number> = {};
 
         if (ids.length > 0) {
-          const { data: clientData, error: clientError } =
-            await supabase
-              .from("clients")
-              .select("id, name");
+          const {
+            data: clientData,
+            error: clientError,
+          } = await supabase
+            .from("clients")
+            .select("id, name");
 
           if (clientError) throw clientError;
 
@@ -519,11 +611,13 @@ export default function CalculosPage() {
             clientsById[client.id] = client.name;
           });
 
-          const { data: linkData, error: linkError } =
-            await supabase
-              .from("links")
-              .select("id, project_id")
-              .in("project_id", ids);
+          const {
+            data: linkData,
+            error: linkError,
+          } = await supabase
+            .from("links")
+            .select("id, project_id")
+            .in("project_id", ids);
 
           if (linkError) throw linkError;
 
@@ -537,9 +631,12 @@ export default function CalculosPage() {
 
         const formattedProjects: Project[] = rows.map((p) => ({
           ...p,
+
           client_name: p.client_id
-            ? clientsById[p.client_id] ?? "Cliente não identificado"
+            ? clientsById[p.client_id] ??
+              "Cliente não identificado"
             : "Cliente não informado",
+
           link_count: linksByProject[p.id] ?? 0,
         }));
 
@@ -607,6 +704,7 @@ export default function CalculosPage() {
       console.error("Erro na leitura do CSV:", err);
 
       setPreview(null);
+
       setMessage(
         err instanceof Error
           ? err.message
@@ -616,6 +714,10 @@ export default function CalculosPage() {
       setReading(false);
     }
   }
+
+  // ====================================================
+  // LIMPAR ARQUIVO
+  // ====================================================
 
   function clearFile() {
     setFile(null);
@@ -629,6 +731,10 @@ export default function CalculosPage() {
     if (input) input.value = "";
   }
 
+  // ====================================================
+  // INDICADORES
+  // ====================================================
+
   const selectedProject = projects.find(
     (project) => project.id === projectId
   );
@@ -636,7 +742,9 @@ export default function CalculosPage() {
   const totalRows = preview?.rows.length ?? 0;
 
   const rowsWithIssues =
-    preview?.rows.filter((row) => row.issues.length > 0).length ?? 0;
+    preview?.rows.filter(
+      (row) => row.issues.length > 0
+    ).length ?? 0;
 
   const validRows = totalRows - rowsWithIssues;
 
@@ -710,7 +818,9 @@ export default function CalculosPage() {
           </div>
 
           <p className="mt-3 text-lg font-semibold text-slate-800">
-            {selectedProject ? selectedProject.link_count : "—"}
+            {selectedProject
+              ? selectedProject.link_count
+              : "—"}
           </p>
         </div>
 
@@ -748,7 +858,9 @@ export default function CalculosPage() {
               Erro ao carregar projetos
             </div>
 
-            <p className="mt-2 text-sm text-red-600">{error}</p>
+            <p className="mt-2 text-sm text-red-600">
+              {error}
+            </p>
           </div>
         ) : projects.length === 0 ? (
           <div className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
@@ -773,11 +885,18 @@ export default function CalculosPage() {
                 }}
                 className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               >
-                <option value="">Selecione um projeto...</option>
+                <option value="">
+                  Selecione um projeto...
+                </option>
 
                 {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    Projeto {project.project_number} — {project.client_name} — {project.state ?? "UF não informada"}
+                  <option
+                    key={project.id}
+                    value={project.id}
+                  >
+                    Projeto {project.project_number} —{" "}
+                    {project.client_name} —{" "}
+                    {project.state ?? "UF não informada"}
                   </option>
                 ))}
               </select>
@@ -786,21 +905,30 @@ export default function CalculosPage() {
             {selectedProject && (
               <div className="mt-4 grid gap-3 rounded-lg bg-slate-50 p-4 sm:grid-cols-3">
                 <div>
-                  <p className="text-xs text-slate-500">Solicitante</p>
+                  <p className="text-xs text-slate-500">
+                    Solicitante
+                  </p>
+
                   <p className="mt-1 text-sm font-medium text-slate-800">
                     {selectedProject.requester || "Não informado"}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-slate-500">Cliente</p>
+                  <p className="text-xs text-slate-500">
+                    Cliente
+                  </p>
+
                   <p className="mt-1 text-sm font-medium text-slate-800">
                     {selectedProject.client_name}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-slate-500">Quantidade de enlaces</p>
+                  <p className="text-xs text-slate-500">
+                    Quantidade de enlaces
+                  </p>
+
                   <p className="mt-1 text-sm font-medium text-slate-800">
                     {selectedProject.link_count}
                   </p>
@@ -944,7 +1072,9 @@ export default function CalculosPage() {
               <div className="rounded-lg border border-slate-200 p-4">
                 <div className="flex items-center gap-2 text-slate-500">
                   <Radio className="h-4 w-4" />
-                  <span className="text-xs">Enlaces encontrados</span>
+                  <span className="text-xs">
+                    Enlaces encontrados
+                  </span>
                 </div>
 
                 <p className="mt-2 text-2xl font-bold text-slate-800">
@@ -955,7 +1085,9 @@ export default function CalculosPage() {
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
                 <div className="flex items-center gap-2 text-emerald-700">
                   <CheckCircle2 className="h-4 w-4" />
-                  <span className="text-xs">Sem inconsistências básicas</span>
+                  <span className="text-xs">
+                    Sem inconsistências básicas
+                  </span>
                 </div>
 
                 <p className="mt-2 text-2xl font-bold text-emerald-800">
@@ -966,7 +1098,9 @@ export default function CalculosPage() {
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
                 <div className="flex items-center gap-2 text-amber-700">
                   <AlertTriangle className="h-4 w-4" />
-                  <span className="text-xs">Com inconsistências</span>
+                  <span className="text-xs">
+                    Com inconsistências
+                  </span>
                 </div>
 
                 <p className="mt-2 text-2xl font-bold text-amber-800">
@@ -1031,11 +1165,15 @@ export default function CalculosPage() {
                       </td>
 
                       <td className="px-3 py-3 text-slate-600">
-                        {row.radio1.modulation || row.radio2.modulation || "—"}
+                        {row.radio1.modulation ||
+                          row.radio2.modulation ||
+                          "—"}
                       </td>
 
                       <td className="px-3 py-3 text-slate-600">
-                        {row.radio1.capacity || row.radio2.capacity || "—"}
+                        {row.radio1.capacity ||
+                          row.radio2.capacity ||
+                          "—"}
                       </td>
 
                       <td className="px-3 py-3">
@@ -1094,35 +1232,48 @@ export default function CalculosPage() {
 
                     <div className="grid gap-4 sm:grid-cols-2">
 
-                      {[row.radio1, row.radio2].map((radio, index) => (
-                        <div key={index} className="rounded-lg border border-slate-200 bg-white p-4">
-                          <h5 className="mb-3 text-sm font-semibold text-slate-800">
-                            Equipamento — Site {index + 1}
-                          </h5>
+                      {[row.radio1, row.radio2].map(
+                        (radio, index) => (
+                          <div
+                            key={index}
+                            className="rounded-lg border border-slate-200 bg-white p-4"
+                          >
+                            <h5 className="mb-3 text-sm font-semibold text-slate-800">
+                              Equipamento — Site {index + 1}
+                            </h5>
 
-                          <div className="space-y-2 text-xs">
-                            {[
-                              ["Modelo original", radio.raw],
-                              ["IDU", radio.idu],
-                              ["ODU", radio.odu],
-                              ["Potência", radio.power],
-                              ["Frequência", radio.frequency],
-                              ["Largura de banda", radio.bandwidth],
-                              ["Modulação", radio.modulation],
-                              ["Capacidade", radio.capacity],
-                            ].map(([label, value]) => (
-                              <div key={label} className="flex justify-between gap-3 border-b border-slate-100 pb-2">
-                                <span className="text-slate-500">{label}</span>
-                                <span className="text-right font-medium text-slate-800">
-                                  {value || "Não identificado"}
-                                </span>
-                              </div>
-                            ))}
+                            <div className="space-y-2 text-xs">
+                              {[
+                                ["Modelo original", radio.raw],
+                                ["IDU", radio.idu],
+                                ["ODU", radio.odu],
+                                ["Potência", radio.power],
+                                ["Frequência", radio.frequency],
+                                ["Largura de banda", radio.bandwidth],
+                                ["Modulação", radio.modulation],
+                                ["Capacidade", radio.capacity],
+                              ].map(([label, value]) => (
+                                <div
+                                  key={label}
+                                  className="flex justify-between gap-3 border-b border-slate-100 pb-2"
+                                >
+                                  <span className="text-slate-500">
+                                    {label}
+                                  </span>
+
+                                  <span className="text-right font-medium text-slate-800">
+                                    {value || "Não identificado"}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        )
+                      )}
 
                     </div>
+
+                    {/* PARÂMETROS DOS SITES */}
 
                     <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
                       <h5 className="mb-3 text-sm font-semibold text-slate-800">
@@ -1137,12 +1288,29 @@ export default function CalculosPage() {
                           </p>
 
                           <div className="space-y-1 text-xs text-slate-600">
-                            <p>Latitude: {row.latitude1 || "—"}</p>
-                            <p>Longitude: {row.longitude1 || "—"}</p>
-                            <p>Azimute: {row.azimuth1 || "—"}</p>
-                            <p>Ângulo vertical: {row.verticalAngle1 || "—"}</p>
-                            <p>Elevação: {row.elevation1 || "—"}</p>
-                            <p>Antena: {row.antenna1 || "—"}</p>
+                            <p>
+                              Latitude: {row.latitude1 || "—"}
+                            </p>
+
+                            <p>
+                              Longitude: {row.longitude1 || "—"}
+                            </p>
+
+                            <p>
+                              Azimute: {row.azimuth1 || "—"}
+                            </p>
+
+                            <p>
+                              Ângulo vertical: {row.verticalAngle1 || "—"}
+                            </p>
+
+                            <p>
+                              Elevação: {row.elevation1 || "—"}
+                            </p>
+
+                            <p>
+                              Antena: {row.antenna1 || "—"}
+                            </p>
                           </div>
                         </div>
 
@@ -1152,17 +1320,36 @@ export default function CalculosPage() {
                           </p>
 
                           <div className="space-y-1 text-xs text-slate-600">
-                            <p>Latitude: {row.latitude2 || "—"}</p>
-                            <p>Longitude: {row.longitude2 || "—"}</p>
-                            <p>Azimute: {row.azimuth2 || "—"}</p>
-                            <p>Ângulo vertical: {row.verticalAngle2 || "—"}</p>
-                            <p>Elevação: {row.elevation2 || "—"}</p>
-                            <p>Antena: {row.antenna2 || "—"}</p>
+                            <p>
+                              Latitude: {row.latitude2 || "—"}
+                            </p>
+
+                            <p>
+                              Longitude: {row.longitude2 || "—"}
+                            </p>
+
+                            <p>
+                              Azimute: {row.azimuth2 || "—"}
+                            </p>
+
+                            <p>
+                              Ângulo vertical: {row.verticalAngle2 || "—"}
+                            </p>
+
+                            <p>
+                              Elevação: {row.elevation2 || "—"}
+                            </p>
+
+                            <p>
+                              Antena: {row.antenna2 || "—"}
+                            </p>
                           </div>
                         </div>
 
                       </div>
                     </div>
+
+                    {/* INCONSISTÊNCIAS */}
 
                     {row.issues.length > 0 && (
                       <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -1171,12 +1358,17 @@ export default function CalculosPage() {
                         </p>
 
                         {row.issues.map((issue) => (
-                          <p key={issue} className="text-xs text-amber-700">
+                          <p
+                            key={issue}
+                            className="text-xs text-amber-700"
+                          >
                             • {issue}
                           </p>
                         ))}
                       </div>
                     )}
+
+                    {/* COLUNAS ORIGINAIS */}
 
                     <details className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
                       <summary className="cursor-pointer text-xs font-medium text-blue-700">
@@ -1184,12 +1376,22 @@ export default function CalculosPage() {
                       </summary>
 
                       <div className="mt-3 space-y-2">
-                        {Object.entries(row.raw).map(([key, value]) => (
-                          <div key={key} className="grid grid-cols-2 gap-3 border-b border-slate-100 pb-2 text-xs">
-                            <span className="text-slate-500">{key}</span>
-                            <span className="break-all text-slate-800">{value || "—"}</span>
-                          </div>
-                        ))}
+                        {Object.entries(row.raw).map(
+                          ([key, value]) => (
+                            <div
+                              key={key}
+                              className="grid grid-cols-2 gap-3 border-b border-slate-100 pb-2 text-xs"
+                            >
+                              <span className="text-slate-500">
+                                {key}
+                              </span>
+
+                              <span className="break-all text-slate-800">
+                                {value || "—"}
+                              </span>
+                            </div>
+                          )
+                        )}
                       </div>
                     </details>
 
