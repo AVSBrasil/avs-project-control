@@ -56,9 +56,9 @@ const menuSections: MenuSection[] = [
     title: "Engenharia",
     items: [
       { name: "Visão Geral", href: "/engenharia", icon: BookOpen },
+      { name: "Cálculos", href: "/engenharia/calculos", icon: Calculator },
       { name: "Estudos", icon: BookOpen },
-      { name: "Cálculos", icon: Calculator },
-      { name: "Documentação", icon: FileText },
+      { name: "Documentações", icon: FileText },
     ],
   },
   {
@@ -111,6 +111,7 @@ export default function AppLayout({
     "/enlaces": "Enlaces",
     "/colaboradores": "Equipes",
     "/engenharia": "Engenharia",
+    "/engenharia/calculos": "Cálculos",
   };
 
   const currentTitle =
@@ -121,16 +122,18 @@ export default function AppLayout({
       .sort(([a], [b]) => b.length - a.length)[0]?.[1] ??
     "AVS Project Control";
 
-  const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname.startsWith(href);
+  const isActive = (href: string) => {
+    if (href === "/" || href === "/engenharia") {
+      return pathname === href;
+    }
+
+    return pathname.startsWith(href);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 md:flex">
-
-      {/* MENU LATERAL */}
       <aside className="flex w-full shrink-0 flex-col bg-[#123b65] text-white md:sticky md:top-0 md:h-screen md:w-64">
 
-        {/* IDENTIDADE */}
         <div className="shrink-0 px-6 py-6">
           <div className="text-2xl font-bold tracking-wide">AVS</div>
           <p className="mt-0.5 text-xs font-medium tracking-[0.18em] text-blue-200">
@@ -140,20 +143,17 @@ export default function AppLayout({
 
         <div className="mx-6 border-t border-white/15" />
 
-        {/* NAVEGAÇÃO */}
         <nav
           aria-label="Navegação principal"
           className="min-h-0 flex-1 overflow-y-auto px-3 py-4"
         >
           {menuSections.map((section) => (
             <div key={section.title} className="mb-5">
-
               <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-200/75">
                 {section.title}
               </p>
 
               <div className="flex flex-col gap-1">
-
                 {section.items.map((item) => {
                   const Icon = item.icon;
                   const active = item.href
@@ -192,24 +192,18 @@ export default function AppLayout({
                     </div>
                   );
                 })}
-
               </div>
             </div>
           ))}
         </nav>
 
-        {/* RODAPÉ */}
         <div className="hidden shrink-0 border-t border-white/15 px-6 py-5 text-xs text-blue-200 md:block">
           AVS Networks Brasil
         </div>
-
       </aside>
 
-      {/* ÁREA PRINCIPAL */}
       <div className="min-w-0 flex-1">
-
         <header className="flex min-h-16 items-center justify-between border-b border-slate-200 bg-white px-5 py-4 md:px-8">
-
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
               AVS Networks Brasil
@@ -223,7 +217,6 @@ export default function AppLayout({
           <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500 sm:inline-flex">
             Project Control
           </span>
-
         </header>
 
         <main className="p-4 sm:p-6 lg:p-8">
@@ -231,7 +224,6 @@ export default function AppLayout({
             {children}
           </div>
         </main>
-
       </div>
     </div>
   );
