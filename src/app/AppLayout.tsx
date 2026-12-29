@@ -55,6 +55,7 @@ const menuSections: MenuSection[] = [
   {
     title: "Engenharia",
     items: [
+      { name: "Visão Geral", href: "/engenharia", icon: BookOpen },
       { name: "Estudos", icon: BookOpen },
       { name: "Cálculos", icon: Calculator },
       { name: "Documentação", icon: FileText },
@@ -109,6 +110,7 @@ export default function AppLayout({
     "/sites": "Sites",
     "/enlaces": "Enlaces",
     "/colaboradores": "Equipes",
+    "/engenharia": "Engenharia",
   };
 
   const currentTitle =
@@ -154,8 +156,9 @@ export default function AppLayout({
 
                 {section.items.map((item) => {
                   const Icon = item.icon;
-                  const active =
-                    item.href ? isActive(item.href) : false;
+                  const active = item.href
+                    ? isActive(item.href)
+                    : false;
 
                   return item.href ? (
                     <Link
@@ -233,3 +236,4 @@ export default function AppLayout({
     </div>
   );
 }
+
