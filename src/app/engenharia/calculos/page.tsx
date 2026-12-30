@@ -51,6 +51,7 @@ type RadioModel = {
 };
 
 type PerformanceItem = {
+  key: string;
   label: string;
   value: string;
 };
@@ -432,56 +433,6 @@ const PERFORMANCE_FIELDS: Record<string, string> = {
 // IDENTIFICAR E ORGANIZAR PERFORMANCE
 // ======================================================
 
-function parsePathlossRatio(value: string): number | null {
-  const normalized = value.trim().replace(/,/g, ".");
-  if (!normalized) return null;
-
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function formatPercent(value: number): string {
-  return `${new Intl.NumberFormat("pt-BR", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 10,
-  }).format(value)}%`;
-}
-
-// Converte para porcentagem somente indicadores adimensionais de taxa,
-// proporção ou percentual. Grandezas físicas (dB, W, km, temperatura etc.)
-// mantêm o valor e a unidade originais, mesmo quando vêm em notação científica.
-function formatScientificPercentage(value: string, field: string): string {
-  const normalized = value.trim().replace(/,/g, ".");
-  if (!/[eE][+-]?\d+/.test(normalized)) return value;
-
-  const parsed = Number(normalized);
-  if (!Number.isFinite(parsed)) return value;
-
-  // Campos "ratio" são frações (0 a 1): multiplicar por 100.
-  if (field.endsWith("ratio")) return formatPercent(parsed * 100);
-
-  // Campos explicitamente "percent" já estão na escala percentual:
-  // apenas eliminar a notação científica, sem multiplicar novamente.
-  if (field.endsWith("percent")) return formatPercent(parsed);
-
-  return value;
-}
-
-function formatAnnualDowntime(unavailabilityRatio: number): string {
-  const totalSeconds = Math.round(
-    unavailabilityRatio * 365 * 24 * 60 * 60
-  );
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours} h ${minutes} min ${seconds} s/ano`;
-  }
-
-  return `${minutes} min ${seconds} s/ano`;
-}
-
 function getPerformance(
   headers: string[],
   values: string[]
@@ -491,7 +442,6 @@ function getPerformance(
     site1: [],
     site2: [],
   };
-  let annualUnavailabilityOriginal: string | null = null;
 
   headers.forEach((header, index) => {
     const value = (values[index] ?? "").trim();
@@ -509,67 +459,15 @@ function getPerformance(
       base = normalized.slice(0, -1);
     }
 
-    // O valor original permanece intacto em row.raw. Aqui guardamos a
-    // indisponibilidade anual para calcular somente os indicadores exibidos.
-    if (side === "general" && base === "annualunavailabilityratio") {
-      annualUnavailabilityOriginal = value;
-      return;
-    }
-
     const label = PERFORMANCE_FIELDS[base];
     if (!label) return;
 
-    const displayValue = formatScientificPercentage(value, base);
-    const item = { label, value: displayValue };
+    const item = { key: base, label, value };
 
     if (side === "1") performance.site1.push(item);
     else if (side === "2") performance.site2.push(item);
     else performance.general.push(item);
   });
-
-  if (annualUnavailabilityOriginal !== null) {
-    const unavailabilityRatio = parsePathlossRatio(
-      annualUnavailabilityOriginal
-    );
-
-    if (unavailabilityRatio !== null && unavailabilityRatio >= 0 && unavailabilityRatio <= 1) {
-      // Substitui apenas os campos totais calculáveis na apresentação.
-      // Os dados originais do CSV continuam preservados em row.raw.
-      const totalLabels = new Set([
-        "Disponibilidade anual total",
-        "Indisponibilidade anual total",
-        "Indisponibilidade anual total em minutos",
-      ]);
-      performance.general = performance.general.filter(
-        (item) => !totalLabels.has(item.label)
-      );
-
-      performance.general.push(
-        {
-          label: "Disponibilidade anual total",
-          value: formatPercent((1 - unavailabilityRatio) * 100),
-        },
-        {
-          label: "Indisponibilidade anual total",
-          value: formatPercent(unavailabilityRatio * 100),
-        },
-        {
-          label: "Tempo indisponível estimado",
-          value: formatAnnualDowntime(unavailabilityRatio),
-        },
-        {
-          label: "Valor original Pathloss (indisponibilidade anual)",
-          value: annualUnavailabilityOriginal,
-        }
-      );
-    } else {
-      // Se o dado não puder ser interpretado com segurança, exibe o original.
-      performance.general.push({
-        label: "Indisponibilidade anual total (valor original Pathloss)",
-        value: annualUnavailabilityOriginal,
-      });
-    }
-  }
 
   return performance;
 }
@@ -577,6 +475,61 @@ function getPerformance(
 // ======================================================
 // COMPONENTE DE EXIBIÇÃO DA PERFORMANCE
 // ======================================================
+
+// Converte valores numéricos do Pathloss somente para apresentação.
+// O conteúdo original continua preservado em row.raw e item.value.
+function parsePerformanceNumber(value: string): number | null {
+  const normalized = value.trim().replace(/\s/g, "").replace(",", ".");
+  if (!normalized) return null;
+
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function formatDisplayNumber(value: number): string {
+  return new Intl.NumberFormat("pt-BR", {
+    maximumFractionDigits: 8,
+  }).format(value);
+}
+
+function formatPerformanceValue(item: PerformanceItem): string {
+  const numericValue = parsePerformanceNumber(item.value);
+  if (numericValue === null) return item.value;
+
+  // Campos "ratio" são proporções (0 a 1): apresentar como percentual.
+  if (item.key.endsWith("ratio")) {
+    return `${formatDisplayNumber(numericValue * 100)}%`;
+  }
+
+  // Campos "percent" já vêm expressos em percentual no CSV.
+  if (item.key.endsWith("percent")) {
+    return `${formatDisplayNumber(numericValue)}%`;
+  }
+
+  return item.value;
+}
+
+function getAnnualDowntime(item: PerformanceItem): string | null {
+  const numericValue = parsePerformanceNumber(item.value);
+  if (numericValue === null) return null;
+
+  // ratio é fração; percent já é percentual.
+  const unavailabilityRatio = item.key.endsWith("ratio")
+    ? numericValue
+    : item.key.endsWith("percent")
+      ? numericValue / 100
+      : null;
+
+  if (unavailabilityRatio === null || unavailabilityRatio < 0) return null;
+
+  const totalSeconds = Math.round(
+    unavailabilityRatio * 365 * 24 * 60 * 60
+  );
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+
+  return `${minutes} min ${seconds} s/ano`;
+}
 
 function PerformanceCard({
   title,
@@ -595,17 +548,34 @@ function PerformanceCard({
       </h5>
 
       <div className="grid gap-x-6 sm:grid-cols-2">
-        {items.map((item, index) => (
-          <div
-            key={`${item.label}-${index}`}
-            className="flex items-start justify-between gap-3 border-b border-slate-100 py-2 text-xs"
-          >
-            <span className="text-slate-500">{item.label}</span>
-            <span className="text-right font-semibold text-slate-800">
-              {item.value}
-            </span>
-          </div>
-        ))}
+        {items.map((item, index) => {
+          const downtime =
+            item.key === "annualunavailabilityratio" ||
+            item.key === "annualunavailabilitypercent"
+              ? getAnnualDowntime(item)
+              : null;
+
+          return (
+            <div key={`${item.key}-${index}`}>
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 py-2 text-xs">
+                <span className="text-slate-500">{item.label}</span>
+                <span className="text-right font-semibold text-slate-800">
+                  {formatPerformanceValue(item)}
+                </span>
+              </div>
+              {downtime !== null && (
+                <div className="flex items-start justify-between gap-3 border-b border-blue-100 bg-blue-50/70 px-2 py-2 text-xs">
+                  <span className="font-medium text-blue-800">
+                    Tempo indisponível estimado
+                  </span>
+                  <span className="text-right font-bold text-blue-900">
+                    {downtime}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
