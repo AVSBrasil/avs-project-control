@@ -459,6 +459,11 @@ function getPerformance(
       base = normalized.slice(0, -1);
     }
 
+    // O normalizador remove o símbolo "%"; recuperamos a unidade pelo cabeçalho original.
+    if (header.includes("%") && !base.endsWith("percent")) {
+      base = `${base}percent`;
+    }
+
     const label = PERFORMANCE_FIELDS[base];
     if (!label) return;
 
@@ -1391,11 +1396,11 @@ export default function CalculosPage() {
                               { label: "Altura da antena (m)", v1: row.antennaHeight1, v2: row.antennaHeight2 },
                               { label: "Perda nos acopladores (dB)", v1: getRawValue(row, ["couplinglossdb1", "couplerlossdb1", "feederlossdb1"]), v2: getRawValue(row, ["couplinglossdb2", "couplerlossdb2", "feederlossdb2"]) },
                               { section: "CARACTERÍSTICAS DO ENLACE" },
-                              { label: "Frequência central (MHz)", v1: getRawValue(row, ["centerfrequency1", "centralfrequency1", "frequency1"]), v2: getRawValue(row, ["centerfrequency2", "centralfrequency2", "frequency2"]) },
-                              { label: "Polarização", v1: getRawValue(row, ["polarization1", "polarisation1"]), v2: getRawValue(row, ["polarization2", "polarisation2"]) },
+                              { label: "Frequência central (MHz)", v1: getRawValue(row, ["frequencymhz", "frequency", "centerfrequency", "centralfrequency"]), v2: "" },
+                              { label: "Polarização", v1: getRawValue(row, ["polarization", "polarisation"]), v2: "" },
                               { label: "Distância do enlace (km)", v1: getTechnicalValue(row, ["pathlengthkm"], "general"), v2: "" },
-                              { label: "Perda por difração (dB)", v1: getTechnicalValue(row, ["diffractionlossdb"], "site1"), v2: getTechnicalValue(row, ["diffractionlossdb"], "site2") },
-                              { label: "Configuração", v1: getRawValue(row, ["configuration1", "systemconfiguration1", "protectionconfiguration1"]), v2: getRawValue(row, ["configuration2", "systemconfiguration2", "protectionconfiguration2"]) },
+                              { label: "Perda por difração (dB)", v1: getTechnicalValue(row, ["diffractionlossdb"], "general"), v2: "" },
+                              { label: "Configuração", v1: getRawValue(row, ["configuration1", "configuration", "systemconfiguration1", "protectionconfiguration1"]), v2: "" },
                               { section: "EQUIPAMENTOS DE RÁDIO" },
                               { label: "Modelo do rádio", v1: row.radio1.raw, v2: row.radio2.raw },
                               { label: "Largura de banda (MHz)", v1: row.radio1.bandwidth.replace(" MHz", ""), v2: row.radio2.bandwidth.replace(" MHz", "") },
@@ -1403,7 +1408,7 @@ export default function CalculosPage() {
                               { label: "Capacidade (Mbps)", v1: row.radio1.capacity.replace(" Mbps", ""), v2: row.radio2.capacity.replace(" Mbps", "") },
                               { section: "TRANSMISSÃO E RECEPÇÃO" },
                               { label: "Potência de TX (watts)", v1: getTechnicalValue(row, ["txpowerwatts"], "site1"), v2: getTechnicalValue(row, ["txpowerwatts"], "site2") },
-                              { label: "Frequência de TX (MHz)", v1: getRawValue(row, ["txfrequency1", "transmitfrequency1"]), v2: getRawValue(row, ["txfrequency2", "transmitfrequency2"]) },
+                              { label: "Frequência de TX (MHz)", v1: getRawValue(row, ["tx1mhz1", "txfrequency1", "transmitfrequency1"]), v2: getRawValue(row, ["tx1mhz2", "txfrequency2", "transmitfrequency2"]) },
                               { label: "Potência de TX (dBm)", v1: getTechnicalValue(row, ["txpowerdbm"], "site1"), v2: getTechnicalValue(row, ["txpowerdbm"], "site2") },
                               { label: "Limiar de recepção (dBm)", v1: getTechnicalValue(row, ["rxthresholdleveldbm", "rxthresholdcriteria"], "site1"), v2: getTechnicalValue(row, ["rxthresholdleveldbm", "rxthresholdcriteria"], "site2") },
                               { label: "Sinal recebido (dBm)", v1: getTechnicalValue(row, ["receivesignaldbm", "receivesignaldBm"], "site1"), v2: getTechnicalValue(row, ["receivesignaldbm", "receivesignaldBm"], "site2") },
