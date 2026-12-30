@@ -442,9 +442,29 @@ function parsePathlossRatio(value: string): number | null {
 
 function formatPercent(value: number): string {
   return `${new Intl.NumberFormat("pt-BR", {
-    minimumFractionDigits: 5,
-    maximumFractionDigits: 5,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 10,
   }).format(value)}%`;
+}
+
+// Converte para porcentagem somente indicadores adimensionais de taxa,
+// proporção ou percentual. Grandezas físicas (dB, W, km, temperatura etc.)
+// mantêm o valor e a unidade originais, mesmo quando vêm em notação científica.
+function formatScientificPercentage(value: string, field: string): string {
+  const normalized = value.trim().replace(/,/g, ".");
+  if (!/[eE][+-]?\d+/.test(normalized)) return value;
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return value;
+
+  // Campos "ratio" são frações (0 a 1): multiplicar por 100.
+  if (field.endsWith("ratio")) return formatPercent(parsed * 100);
+
+  // Campos explicitamente "percent" já estão na escala percentual:
+  // apenas eliminar a notação científica, sem multiplicar novamente.
+  if (field.endsWith("percent")) return formatPercent(parsed);
+
+  return value;
 }
 
 function formatAnnualDowntime(unavailabilityRatio: number): string {
@@ -499,7 +519,8 @@ function getPerformance(
     const label = PERFORMANCE_FIELDS[base];
     if (!label) return;
 
-    const item = { label, value };
+    const displayValue = formatScientificPercentage(value, base);
+    const item = { label, value: displayValue };
 
     if (side === "1") performance.site1.push(item);
     else if (side === "2") performance.site2.push(item);
