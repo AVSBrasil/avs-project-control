@@ -1,58 +1,46 @@
+ "use client";
 
-"use client";
-
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 import { createClient } from "@/lib/supabase-browser";
+
 import {
   Calculator,
+  FolderKanban,
   Upload,
   FileSpreadsheet,
-  FolderOpen,
+  X,
   CheckCircle2,
-  AlertTriangle,
+  AlertCircle,
+  History,
   RefreshCw,
   Search,
-  ArrowRight,
-  Clock,
-  MapPin,
-  Antenna,
+  Loader2,
+  Eye,
+  Table,
+  Radio,
+  FileCheck,
+  AlertTriangle,
   Activity,
-  ChevronDown,
-  Info,
 } from "lucide-react";
 
-const supabase = createClient();
+// ======================================================
+// TIPOS
+// ======================================================
 
 type Project = {
   id: string;
-  project_number: string | null;
+  project_number: string | number;
   requester: string | null;
   state: string | null;
   status: string | null;
   client_id: string | null;
+  client_name: string;
+  link_count: number;
 };
 
-type Site = {
-  id: string;
-  name: string;
-  latitude: number | null;
-  longitude: number | null;
-};
-
-type LinkItem = {
-  id: string;
-  project_id: string;
-  site_a_id: string;
-  site_b_id: string;
-  name: string | null;
-};
-
-type MatchStatus = "identified" | "warning" | "unmatched";
-
-type RadioModelInterpretation = {
+type RadioModel = {
   raw: string;
-  status: "recognized" | "partial" | "unrecognized";
   idu: string;
   odu: string;
   power: string;
@@ -62,240 +50,139 @@ type RadioModelInterpretation = {
   capacity: string;
 };
 
-type EndpointTechnical = {
-  antennaModel: string;
-  antennaGainDbi: string;
-  antennaGainDbd: string;
-  antennaHeight: string;
-  azimuth: string;
-  verticalAngle: string;
-  elevation: string;
-  radioModel: string;
-  radioInterpretation: RadioModelInterpretation;
-  configuration: string;
-  txPowerWatts: string;
-  txPowerDbm: string;
-  eirp: string;
-  receiveSignal: string;
-  receiveThreshold: string;
-  netPathLoss: string;
-  diversityNetPathLoss: string;
-  thermalFadeMargin: string;
-  effectiveFadeMargin: string;
-  annualAvailability: string;
-  annualUnavailability: string;
-  polarization: string;
-  txChannels: string[];
+type PerformanceItem = {
+  label: string;
+  value: string;
 };
 
-type TechnicalData = {
-  frequency: string;
-  polarization: string;
-  pathLength: string;
-  freeSpaceLoss: string;
-  atmosphericLoss: string;
-  fieldMargin: string;
-  diffractionLoss: string;
-  dispersiveFadeOccurrence: string;
-  rainRegion: string;
-  rainRate: string;
-  temperature: string;
-  geoclimaticFactor: string;
-  bandwidth: string;
-  modulation: string;
-  capacity: string;
-  manufacturer: string;
-  a: EndpointTechnical;
-  b: EndpointTechnical;
-  warnings: string[];
+type LinkPerformance = {
+  general: PerformanceItem[];
+  site1: PerformanceItem[];
+  site2: PerformanceItem[];
 };
 
-type PreviewItem = {
-  row: number;
+type CsvLink = {
+  id: number;
   site1: string;
   site2: string;
-  matchedLink: LinkItem | null;
-  matchedSite1: Site | null;
-  matchedSite2: Site | null;
-  distance1: number | null;
-  distance2: number | null;
-  status: MatchStatus;
-  error: string | null;
-  technical: TechnicalData;
+  latitude1: string;
+  latitude2: string;
+  longitude1: string;
+  longitude2: string;
+  azimuth1: string;
+  azimuth2: string;
+  verticalAngle1: string;
+  verticalAngle2: string;
+  elevation1: string;
+  elevation2: string;
+  antenna1: string;
+  antenna2: string;
+  antennaDiameter1: number | null;
+  antennaDiameter2: number | null;
+  aev1: number | null;
+  aev2: number | null;
+  antennaGainDbi1: string;
+  antennaGainDbi2: string;
+  antennaGainDbd1: string;
+  antennaGainDbd2: string;
+  antennaHeight1: string;
+  antennaHeight2: string;
+  radio1: RadioModel;
+  radio2: RadioModel;
+  performance: LinkPerformance;
+  raw: Record<string, string>;
+  issues: string[];
 };
 
-const AUTO_LIMIT = 50;
-const MAX_DISTANCE = 500;
+type CsvPreview = {
+  headers: string[];
+  rows: CsvLink[];
+  delimiter: string;
+};
 
-function normalize(value: string) {
+// ======================================================
+// NORMALIZAÇÃO DOS CABEÇALHOS
+// ======================================================
+
+function normalizeHeader(value: string): string {
   return value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .trim()
     .toLowerCase()
-    .replace(/\s+/g, " ");
-}
-
-function normalizeHeader(value: string) {
-  return normalize(value)
-    .replace(/[\u00a0\u202f]/g, "")
     .replace(/[^a-z0-9]/g, "");
 }
 
-function parseCoordinate(
-  value: string,
-  axis: "latitude" | "longitude"
-): number | null {
-  if (!value || !value.trim()) return null;
+// ======================================================
+// IDENTIFICAR SEPARADOR DO CSV
+// ======================================================
 
-  const text = value.trim().toUpperCase();
-  const hemisphereMatch = text.match(/[NSEW]/);
-  const hemisphere = hemisphereMatch?.[0];
+function detectDelimiter(text: string): string {
+  const firstLine =
+    text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
 
-  if (
-    hemisphere &&
-    ((axis === "latitude" && !["N", "S"].includes(hemisphere)) ||
-      (axis === "longitude" && !["E", "W"].includes(hemisphere)))
-  ) {
-    return null;
-  }
+  const delimiters = [",", ";", "\t"];
+  let selected = ",";
+  let highestCount = -1;
 
-  const numbers = text.match(/-?\d+(?:[.,]\d+)?/g);
-
-  if (!numbers || numbers.length === 0 || numbers.length > 3) {
-    return null;
-  }
-
-  const parts = numbers.map((number) =>
-    Number(number.replace(",", "."))
-  );
-
-  if (parts.some((number) => !Number.isFinite(number))) {
-    return null;
-  }
-
-  let result: number;
-
-  if (parts.length === 1) {
-    result = Math.abs(parts[0]);
-  } else {
-    const degrees = Math.abs(parts[0]);
-    const minutes = Math.abs(parts[1]);
-    const seconds = parts.length === 3 ? Math.abs(parts[2]) : 0;
-
-    if (
-      minutes >= 60 ||
-      seconds >= 60 ||
-      (parts[0] < 0 &&
-        hemisphere &&
-        !["S", "W"].includes(hemisphere))
-    ) {
-      return null;
-    }
-
-    result = degrees + minutes / 60 + seconds / 3600;
-  }
-
-  const negative = hemisphere
-    ? ["S", "W"].includes(hemisphere)
-    : parts[0] < 0;
-
-  if (negative) result *= -1;
-
-  if (
-    Math.abs(result) >
-    (axis === "latitude" ? 90 : 180)
-  ) {
-    return null;
-  }
-
-  return result;
-}
-
-function calculateDistance(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number
-): number {
-  const earthRadius = 6371000;
-  const toRadians = (value: number) => (value * Math.PI) / 180;
-
-  const dLat = toRadians(lat2 - lat1);
-  const dLon = toRadians(lon2 - lon1);
-
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRadians(lat1)) *
-      Math.cos(toRadians(lat2)) *
-      Math.sin(dLon / 2) ** 2;
-
-  return (
-    earthRadius *
-    2 *
-    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-  );
-}
-
-// Detecta o delimitador sem confundir vírgulas dentro de aspas.
-function detectDelimiter(text: string) {
-  const firstLine = text.split(/\r?\n/)[0] || "";
-
-  const counts = [",", ";", "\t"].map((delimiter) => {
-    let quoted = false;
+  for (const delimiter of delimiters) {
     let count = 0;
+    let insideQuotes = false;
 
     for (let i = 0; i < firstLine.length; i++) {
       const char = firstLine[i];
 
       if (char === '"') {
-        if (quoted && firstLine[i + 1] === '"') {
+        if (insideQuotes && firstLine[i + 1] === '"') {
           i++;
         } else {
-          quoted = !quoted;
+          insideQuotes = !insideQuotes;
         }
-      } else if (char === delimiter && !quoted) {
+      } else if (char === delimiter && !insideQuotes) {
         count++;
       }
     }
 
-    return { delimiter, count };
-  });
+    if (count > highestCount) {
+      highestCount = count;
+      selected = delimiter;
+    }
+  }
 
-  return counts.sort((a, b) => b.count - a.count)[0].delimiter;
+  return selected;
 }
 
-function parseCSV(text: string): string[][] {
-  const delimiter = detectDelimiter(text);
+// ======================================================
+// INTERPRETAR REGISTROS CSV
+// ======================================================
+
+function parseCsv(text: string, delimiter: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let value = "";
-  let quoted = false;
+  let insideQuotes = false;
 
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
 
     if (char === '"') {
-      if (quoted && text[i + 1] === '"') {
+      if (insideQuotes && text[i + 1] === '"') {
         value += '"';
         i++;
       } else {
-        quoted = !quoted;
+        insideQuotes = !insideQuotes;
       }
-    } else if (char === delimiter && !quoted) {
+    } else if (char === delimiter && !insideQuotes) {
       row.push(value.trim());
       value = "";
     } else if (
       (char === "\n" || char === "\r") &&
-      !quoted
+      !insideQuotes
     ) {
       if (char === "\r" && text[i + 1] === "\n") i++;
 
       row.push(value.trim());
 
-      if (row.some((item) => item !== "")) {
-        rows.push(row);
-      }
+      if (row.some((cell) => cell !== "")) rows.push(row);
 
       row = [];
       value = "";
@@ -305,42 +192,104 @@ function parseCSV(text: string): string[][] {
   }
 
   row.push(value.trim());
-
-  if (row.some((item) => item !== "")) {
-    rows.push(row);
-  }
+  if (row.some((cell) => cell !== "")) rows.push(row);
 
   return rows;
 }
 
-function parseNumber(value: string): number | null {
-  if (!value || !value.trim()) return null;
+// ======================================================
+// LOCALIZAÇÃO DAS COLUNAS
+// ======================================================
 
-  const cleaned = value
-    .trim()
-    .replace(/\s/g, "")
-    .replace(/,/g, ".");
+function getColumn(
+  headers: string[],
+  row: string[],
+  aliases: string[]
+): string {
+  const normalizedAliases = aliases.map(normalizeHeader);
+  const normalizedHeaders = headers.map(normalizeHeader);
 
-  if (
-    !/^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(cleaned)
-  ) {
-    return null;
+  let index = normalizedHeaders.findIndex((header) =>
+    normalizedAliases.includes(header)
+  );
+
+  if (index < 0) {
+    index = normalizedHeaders.findIndex((header) =>
+      normalizedAliases.some((alias) => header.startsWith(alias))
+    );
   }
 
-  const number = Number(cleaned);
-  return Number.isFinite(number) ? number : null;
+  return index >= 0 ? row[index] ?? "" : "";
 }
 
-// =====================================================
-// INTERPRETAÇÃO DO MODELO DE RÁDIO
-// =====================================================
+// ======================================================
+// IDENTIFICAR RADIO MODEL 1 E RADIO MODEL 2
+// ======================================================
 
-function interpretRadioModel(
-  model: string
-): RadioModelInterpretation {
-  const empty: RadioModelInterpretation = {
-    raw: model,
-    status: "unrecognized",
+function getRadioColumn(
+  headers: string[],
+  row: string[],
+  side: "1" | "2"
+): string {
+  const target = `radiomodel${side}`;
+  const index = headers.findIndex(
+    (header) => normalizeHeader(header) === target
+  );
+
+  return index >= 0 ? row[index] ?? "" : "";
+}
+
+// ======================================================
+// INTERPRETAÇÃO DOS MODELOS DE ANTENA
+// ======================================================
+
+const ANTENNA_DIAMETERS: Record<string, number> = {
+  "06": 0.6,
+  "12": 1.2,
+  "18": 1.8,
+  "24": 2.4,
+};
+
+function extractAntennaDiameter(model: string): number | null {
+  const raw = model.trim();
+  if (!raw) return null;
+
+  // Identifica os dois primeiros dígitos imediatamente após o hífen.
+  const match = raw.match(/-(\d{2})/);
+  if (!match) return null;
+
+  return ANTENNA_DIAMETERS[match[1]] ?? null;
+}
+
+// ======================================================
+// CÁLCULO AUTOMÁTICO DO AEV
+// AEV = PI x (D / 2)² x 1,6
+// ======================================================
+
+function calculateAev(diameter: number | null): number | null {
+  if (diameter === null || diameter <= 0) return null;
+
+  return Math.PI * Math.pow(diameter / 2, 2) * 1.6;
+}
+
+function formatAntennaValue(
+  value: number | null,
+  unit: string
+): string {
+  if (value === null) return "Não identificado";
+
+  return `${value.toFixed(3).replace(".", ",")} ${unit}`;
+}
+
+// ======================================================
+// INTERPRETAÇÃO DOS EQUIPAMENTOS
+// ======================================================
+
+function interpretRadioModel(model: string): RadioModel {
+  const raw = model.trim();
+
+  const result: RadioModel = {
+    raw,
     idu: "",
     odu: "",
     power: "",
@@ -350,1597 +299,1240 @@ function interpretRadioModel(
     capacity: "",
   };
 
-  if (!model?.trim()) return empty;
+  if (!raw) return result;
 
-  const normalized = model.trim().replace(/\s+/g, " ");
+  if (/^CTR/i.test(raw)) result.idu = "CTR";
 
-  /*
-   * Exemplo reconhecido:
-   * CTRE6v2H18_28M 128Q 158
-   *
-   * IDU: CTR
-   * ODU: 6v2
-   * Potência: H = High Power
-   * Frequência: 18 GHz
-   * Banda: 28 MHz
-   * Modulação: 128Q
-   * Capacidade: 158 Mbps
-   */
+  const oduMatch = raw.match(/(\d+)\s*[vV]\s*(\d+)/);
 
-  const match = normalized.match(
-    /^CTR\s*E?(\d+V\d+)([A-Z])(\d+(?:[.,]\d+)?)_?(\d+(?:[.,]\d+)?M)\s+(\d+Q)\s+(\d+(?:[.,]\d+)?)$/i
-  );
+  if (oduMatch) {
+    const oduCode =
+      `${oduMatch[1]}V${oduMatch[2]}`.toUpperCase();
 
-  if (match) {
-    const powerCodes: Record<string, string> = {
-      H: "High Power",
-      L: "Low Power",
-      M: "Medium Power",
-    };
-
-    return {
-      raw: model,
-      status: "recognized",
-      idu: "CTR",
-      odu: match[1].toUpperCase(),
-      power:
-        powerCodes[match[2].toUpperCase()] ||
-        `Código ${match[2]}`,
-      frequency: `${match[3].replace(",", ".")} GHz`,
-      bandwidth: match[4]
-        .toUpperCase()
-        .replace("M", " MHz"),
-      modulation: match[5].toUpperCase(),
-      capacity: `${match[6]} Mbps`,
-    };
+    result.odu =
+      oduCode === "6V2"
+        ? "600 V2"
+        : `${oduMatch[1]} V${oduMatch[2]}`;
   }
 
-  // Interpretação parcial de nomenclaturas não reconhecidas.
-  const partial: RadioModelInterpretation = {
-    ...empty,
-    status: "partial",
-    idu: /^CTR/i.test(normalized) ? "CTR" : "",
-  };
+  if (/H\d{1,2}_/i.test(raw)) result.power = "High Power";
 
-  const oduMatch = normalized.match(/(\d+V\d+)/i);
-  if (oduMatch) partial.odu = oduMatch[1].toUpperCase();
-
-  const frequencyMatch = normalized.match(
-    /(\d+(?:[.,]\d+)?)\s*GHZ/i
-  );
-
+  const frequencyMatch = raw.match(/H(\d{1,2})_/i);
   if (frequencyMatch) {
-    partial.frequency = `${frequencyMatch[1]} GHz`;
-  } else {
-    const compactFrequency = normalized.match(
-      /[A-Z](\d{1,2})[_\s]/i
-    );
-
-    if (compactFrequency) {
-      partial.frequency = `${compactFrequency[1]} GHz`;
-    }
+    result.frequency = `${frequencyMatch[1]} GHz`;
   }
 
-  const bandwidthMatch = normalized.match(
-    /(\d+(?:[.,]\d+)?M)\b/i
-  );
-
+  const bandwidthMatch = raw.match(/_(\d+(?:[.,]\d+)?)M/i);
   if (bandwidthMatch) {
-    partial.bandwidth = bandwidthMatch[1]
-      .toUpperCase()
-      .replace("M", " MHz");
+    result.bandwidth =
+      `${bandwidthMatch[1].replace(",", ".")} MHz`;
   }
 
-  const modulationMatch = normalized.match(
-    /(\d+Q)\b/i
-  );
-
+  const modulationMatch = raw.match(/(\d+)\s*Q(?:AM)?/i);
   if (modulationMatch) {
-    partial.modulation = modulationMatch[1].toUpperCase();
+    result.modulation = `${modulationMatch[1]} QAM`;
   }
 
-  const capacityMatch = normalized.match(
-    /(\d+(?:[.,]\d+)?)\s*(?:MBPS)?$/i
+  const capacityMatch = raw.match(
+    /\d+\s*Q(?:AM)?\s+(\d+(?:[.,]\d+)?)\s*M?/i
   );
 
   if (capacityMatch) {
-    partial.capacity = `${capacityMatch[1]} Mbps`;
+    result.capacity =
+      `${capacityMatch[1].replace(",", ".")} Mbps`;
   }
 
-  const powerMatch = normalized.match(
-    /(?:CTR\s*E?\d+V\d+)([A-Z])/i
-  );
-
-  if (powerMatch) {
-    const powerCodes: Record<string, string> = {
-      H: "High Power",
-      L: "Low Power",
-      M: "Medium Power",
-    };
-
-    partial.power =
-      powerCodes[powerMatch[1].toUpperCase()] ||
-      `Código ${powerMatch[1]}`;
-  }
-
-  const hasAnyInterpretation = Boolean(
-    partial.idu ||
-      partial.odu ||
-      partial.frequency ||
-      partial.bandwidth ||
-      partial.modulation ||
-      partial.capacity ||
-      partial.power
-  );
-
-  if (hasAnyInterpretation) {
-    return partial;
-  }
-
-  return empty;
+  return result;
 }
 
-function emptyEndpoint(): EndpointTechnical {
-  return {
-    antennaModel: "",
-    antennaGainDbi: "",
-    antennaGainDbd: "",
-    antennaHeight: "",
-    azimuth: "",
-    verticalAngle: "",
-    elevation: "",
-    radioModel: "",
-    radioInterpretation: interpretRadioModel(""),
-    configuration: "",
-    txPowerWatts: "",
-    txPowerDbm: "",
-    eirp: "",
-    receiveSignal: "",
-    receiveThreshold: "",
-    netPathLoss: "",
-    diversityNetPathLoss: "",
-    thermalFadeMargin: "",
-    effectiveFadeMargin: "",
-    annualAvailability: "",
-    annualUnavailability: "",
-    polarization: "",
-    txChannels: [],
+// ======================================================
+// CAMPOS DE PERFORMANCE DO PATHLOSS
+// ======================================================
+
+const PERFORMANCE_FIELDS: Record<string, string> = {
+  pathlengthkm: "Comprimento do percurso",
+  freespaceLossdb: "Perda em espaço livre",
+  freespaceLoss: "Perda em espaço livre",
+  atmosphericabsorptionlossdb: "Perda por absorção atmosférica",
+  fieldmargindb: "Margem de campo",
+  diffractionlossdb: "Perda por difração",
+  dispersivefadeoccurrencefactor: "Fator de ocorrência de desvanecimento dispersivo",
+  geoclimaticfactor: "Fator geoclimático",
+  pathinclinationmr: "Inclinação do percurso",
+  averageannualtemperaturec: "Temperatura média anual",
+  fadeoccurrencefactorpo: "Fator de ocorrência de desvanecimento",
+  rainregion: "Região de chuva",
+  rainrate001mmhr: "Taxa de chuva 0,01%",
+  netpathlossdb: "Perda líquida do percurso",
+  diversitynetpathlossdb: "Perda líquida do percurso com diversidade",
+  txpowerwatts: "Potência de transmissão",
+  txpowerdbm: "Potência de transmissão",
+  emissiondesignator: "Designação de emissão",
+  eirpdbm: "EIRP",
+  effectiveradiatedpowerdbm: "Potência efetivamente irradiada",
+  effectiveradiatedpowerwatts: "Potência efetivamente irradiada",
+  rxthresholdcriteria: "Critério de limiar de recepção",
+  rxthresholdleveldbm: "Nível de limiar de recepção",
+  rxthresholdlevelv: "Limiar de recepção",
+  receivesignaldBm: "Sinal recebido",
+  receivesignaldbm: "Sinal recebido",
+  receivesignalv: "Sinal recebido",
+  receivesignaldbv: "Sinal recebido",
+  receivefieldstrengthvm: "Intensidade do campo recebido",
+  receivefieldstrengthdbvm: "Intensidade do campo recebido",
+  diversityreceivesignaldBm: "Sinal recebido com diversidade",
+  diversityreceivesignaldbm: "Sinal recebido com diversidade",
+  thermalfademargindb: "Margem de desvanecimento térmico",
+  xpdfademarginmultipathdb: "Margem XPD - multipercurso",
+  flatfademarginmultipathdb: "Margem de desvanecimento plano - multipercurso",
+  dispersivefademargindb: "Margem de desvanecimento dispersivo",
+  effectivefademargindb: "Margem efetiva de desvanecimento",
+  worstmonthsesrratio: "SESR - pior mês",
+  worstmonthses: "SES - pior mês",
+  worstmonthsespercent: "SES - pior mês",
+  worstmonthsessec: "SES em segundos - pior mês",
+  worstmonthmultipathavailabilityratio: "Disponibilidade de multipercurso - pior mês",
+  worstmonthmultipathavailabilitypercent: "Disponibilidade de multipercurso - pior mês",
+  worstmonthmultipathunavailabilityratio: "Indisponibilidade de multipercurso - pior mês",
+  worstmonthmultipathunavailabilitypercent: "Indisponibilidade de multipercurso - pior mês",
+  worstmonthmultipathunavailabilitysec: "Indisponibilidade de multipercurso em segundos - pior mês",
+  worstmonthmultipathbberratio: "BBER de multipercurso - pior mês",
+  worstmonthmultipathbbepercent: "BBE de multipercurso - pior mês",
+  worstmonthmultipathesrratio: "ESR de multipercurso - pior mês",
+  worstmonthmultipathespercent: "ES de multipercurso - pior mês",
+  annualmultipathavailabilityratio: "Disponibilidade anual de multipercurso",
+  annualmultipathavailabilitypercent: "Disponibilidade anual de multipercurso",
+  annualmultipathunavailabilityratio: "Indisponibilidade anual de multipercurso",
+  annualmultipathunavailabilitypercent: "Indisponibilidade anual de multipercurso",
+  annualmultipathunavailabilitysec: "Indisponibilidade anual de multipercurso em segundos",
+  rainratemmhr: "Taxa de chuva",
+  flatfademarginraindb: "Margem de desvanecimento plano - chuva",
+  rainattenuationdb: "Atenuação por chuva",
+  worstmonthrainbberratio: "BBER por chuva - pior mês",
+  worstmonthrainbbepercent: "BBE por chuva - pior mês",
+  worstmonthrainesrratio: "ESR por chuva - pior mês",
+  worstmonthrainespercent: "ES por chuva - pior mês",
+  worstmonthtotalbberratio: "BBER total - pior mês",
+  worstmonthtotalbbepercent: "BBE total - pior mês",
+  worstmonthtotalesrratio: "ESR total - pior mês",
+  worstmonthtotalespercent: "ES total - pior mês",
+  annualrainavailabilityratio: "Disponibilidade anual por chuva",
+  annualrainavailabilitypercent: "Disponibilidade anual por chuva",
+  annualrainunavailabilityratio: "Indisponibilidade anual por chuva",
+  annualrainunavailabilitypercent: "Indisponibilidade anual por chuva",
+  annualrainunavailabilitymin: "Indisponibilidade anual por chuva em minutos",
+  annualavailabilityratio: "Disponibilidade anual total",
+  annualavailabilitypercent: "Disponibilidade anual total",
+  annualunavailabilityratio: "Indisponibilidade anual total",
+  annualunavailabilitypercent: "Indisponibilidade anual total",
+  annualunavailabilitymin: "Indisponibilidade anual total em minutos",
+};
+
+// ======================================================
+// IDENTIFICAR E ORGANIZAR PERFORMANCE
+// ======================================================
+
+function getPerformance(
+  headers: string[],
+  values: string[]
+): LinkPerformance {
+  const performance: LinkPerformance = {
+    general: [],
+    site1: [],
+    site2: [],
   };
-}
 
-function createTechnicalData(
-  row: string[],
-  headers: string[]
-): TechnicalData {
-  const normalized = headers.map(normalizeHeader);
+  headers.forEach((header, index) => {
+    const value = (values[index] ?? "").trim();
+    if (!value) return;
 
-  function get(name: string, occurrence = 0): string {
-    const target = normalizeHeader(name);
-    const matches: number[] = [];
+    const normalized = normalizeHeader(header);
+    let side: "1" | "2" | "general" = "general";
+    let base = normalized;
 
-    normalized.forEach((header, index) => {
-      if (header === target) matches.push(index);
-    });
-
-    const index = matches[occurrence];
-
-    return index === undefined ? "" : row[index] || "";
-  }
-
-  function endpoint(side: 1 | 2): EndpointTechnical {
-    const result = emptyEndpoint();
-
-    result.antennaModel = get(`Antenna model ${side}`);
-    result.antennaGainDbi = get(`Antenna gain (dBi) ${side}`);
-    result.antennaGainDbd = get(`Antenna gain (dBd) ${side}`);
-    result.antennaHeight = get(`Antenna height (m) ${side}`);
-    result.azimuth = get(`True azimuth (°) ${side}`);
-    result.verticalAngle = get(`Vertical angle (°) ${side}`);
-    result.elevation = get(`Elevation (m) ${side}`);
-
-    result.radioModel = get(`Radio model ${side}`);
-
-    result.radioInterpretation = interpretRadioModel(
-      result.radioModel
-    );
-
-    result.configuration = get(`Configuration ${side}`);
-    result.txPowerWatts = get(`TX power (watts) ${side}`);
-    result.txPowerDbm = get(`TX power (dBm) ${side}`);
-    result.eirp = get(`EIRP (dBm) ${side}`);
-    result.receiveSignal = get(`Receive signal (dBm) ${side}`);
-    result.receiveThreshold = get(
-      `RX threshold level (dBm) ${side}`
-    );
-
-    result.netPathLoss = get(`Net path loss (dB) ${side}`);
-
-    result.diversityNetPathLoss = get(
-      `Diversity net path loss (dB) ${side}`
-    );
-
-    result.thermalFadeMargin = get(
-      `Thermal fade margin (dB) ${side}`
-    );
-
-    result.effectiveFadeMargin = get(
-      `Effective fade margin (dB) ${side}`
-    );
-
-    result.annualAvailability = get(
-      `Annual availability (%) ${side}`
-    );
-
-    result.annualUnavailability = get(
-      `Annual unavailability (%) ${side}`
-    );
-
-    // A primeira coluna Polarization é geral.
-    // A segunda ocorrência é preservada separadamente.
-    result.polarization = get("Polarization", side - 1);
-
-    for (let channel = 1; channel <= 12; channel++) {
-      const frequency = get(`TX${channel} (MHz) ${side}`);
-
-      if (frequency) {
-        result.txChannels.push(
-          `TX${channel}: ${frequency} MHz`
-        );
-      }
+    if (normalized.endsWith("1")) {
+      side = "1";
+      base = normalized.slice(0, -1);
+    } else if (normalized.endsWith("2")) {
+      side = "2";
+      base = normalized.slice(0, -1);
     }
 
-    return result;
-  }
+    const label = PERFORMANCE_FIELDS[base];
+    if (!label) return;
 
-  const warnings: string[] = [];
+    const item = { label, value };
 
-  const a = endpoint(1);
-  const b = endpoint(2);
-
-  // Alertas específicos para os modelos de rádio.
-  if (!a.radioModel) {
-    warnings.push("Radio model 1: modelo de rádio ausente.");
-  } else if (a.radioInterpretation.status === "partial") {
-    warnings.push(
-      `Radio model 1: interpretação parcial (${a.radioModel}).`
-    );
-  } else if (a.radioInterpretation.status === "unrecognized") {
-    warnings.push(
-      `Radio model 1: modelo não reconhecido (${a.radioModel}).`
-    );
-  }
-
-  if (!b.radioModel) {
-    warnings.push("Radio model 2: modelo de rádio ausente.");
-  } else if (b.radioInterpretation.status === "partial") {
-    warnings.push(
-      `Radio model 2: interpretação parcial (${b.radioModel}).`
-    );
-  } else if (b.radioInterpretation.status === "unrecognized") {
-    warnings.push(
-      `Radio model 2: modelo não reconhecido (${b.radioModel}).`
-    );
-  }
-
-  const requiredFields: [string, string][] = [
-    ["Frequência principal", get("Frequency (MHz)")],
-    ["Modelo de antena A", a.antennaModel],
-    ["Modelo de antena B", b.antennaModel],
-    ["Altura da antena A", a.antennaHeight],
-    ["Altura da antena B", b.antennaHeight],
-    ["Modelo de rádio A", a.radioModel],
-    ["Modelo de rádio B", b.radioModel],
-    ["Potência TX A", a.txPowerDbm],
-    ["Potência TX B", b.txPowerDbm],
-    ["Sinal recebido A", a.receiveSignal],
-    ["Sinal recebido B", b.receiveSignal],
-  ];
-
-  requiredFields.forEach(([label, value]) => {
-    if (!value) warnings.push(`${label}: campo ausente.`);
+    if (side === "1") performance.site1.push(item);
+    else if (side === "2") performance.site2.push(item);
+    else performance.general.push(item);
   });
 
-  const numericFields: [string, string][] = [
-    ["Frequência principal", get("Frequency (MHz)")],
-    ["Comprimento do enlace", get("Path length (km)")],
-    ["Perda em espaço livre", get("Free space loss (dB)")],
-    ["Perda por difração", get("Diffraction loss (dB)")],
-    ["Potência TX A", a.txPowerDbm],
-    ["Potência TX B", b.txPowerDbm],
-    ["Sinal recebido A", a.receiveSignal],
-    ["Sinal recebido B", b.receiveSignal],
-    ["Altura da antena A", a.antennaHeight],
-    ["Altura da antena B", b.antennaHeight],
-    ["Ganho da antena A", a.antennaGainDbi],
-    ["Ganho da antena B", b.antennaGainDbi],
-  ];
-
-  numericFields.forEach(([label, value]) => {
-    if (value && parseNumber(value) === null) {
-      warnings.push(
-        `${label}: valor numérico inválido (${value}).`
-      );
-    }
-  });
-
-  if (!get("Bandwidth (MHz)")) {
-    warnings.push("Largura de banda: não consta no CSV.");
-  }
-
-  if (!get("Modulation")) {
-    warnings.push("Modulação: não consta no CSV.");
-  }
-
-  if (!get("Capacity (Mbps)")) {
-    warnings.push("Capacidade: não consta no CSV.");
-  }
-
-  if (!get("Radio manufacturer")) {
-    warnings.push("Fabricante do rádio: não consta no CSV.");
-  }
-
-  if (!a.annualAvailability) {
-    warnings.push("Disponibilidade anual da ponta A ausente.");
-  }
-
-  if (!b.annualAvailability) {
-    warnings.push("Disponibilidade anual da ponta B ausente.");
-  }
-
-  return {
-    frequency: get("Frequency (MHz)"),
-    polarization: get("Polarization", 0),
-    pathLength: get("Path length (km)"),
-    freeSpaceLoss: get("Free space loss (dB)"),
-    atmosphericLoss: get("Atmospheric absorption loss (dB)"),
-    fieldMargin: get("Field margin (dB)"),
-    diffractionLoss: get("Diffraction loss (dB)"),
-    dispersiveFadeOccurrence: get(
-      "Dispersive fade occurrence factor"
-    ),
-    rainRegion: get("Rain region"),
-    rainRate: get("0.01% rain rate (mm/hr)"),
-    temperature: get("Average annual temperature (°C)"),
-    geoclimaticFactor: get("Geoclimatic factor"),
-    bandwidth: get("Bandwidth (MHz)"),
-    modulation: get("Modulation"),
-    capacity: get("Capacity (Mbps)"),
-    manufacturer: get("Radio manufacturer"),
-    a,
-    b,
-    warnings,
-  };
+  return performance;
 }
 
-function formatDistance(distance: number | null) {
-  if (distance === null) return "-";
+// ======================================================
+// COMPONENTE DE EXIBIÇÃO DA PERFORMANCE
+// ======================================================
 
-  return distance < 1000
-    ? `${distance.toFixed(1)} m`
-    : `${(distance / 1000).toFixed(3)} km`;
-}
-
-function TechnicalField({
-  label,
-  value,
-  unit = "",
+function PerformanceCard({
+  title,
+  items,
 }: {
-  label: string;
-  value: string;
-  unit?: string;
+  title: string;
+  items: PerformanceItem[];
 }) {
-  return (
-    <div className="rounded-lg border border-gray-100 bg-gray-50 p-3">
-      <p className="text-xs text-gray-500">{label}</p>
-      <p className="mt-1 break-words text-sm font-semibold text-gray-800">
-        {value ? `${value}${unit}` : "Não informado"}
-      </p>
-    </div>
-  );
-}
-
-// =====================================================
-// COMPONENTE DA INTERPRETAÇÃO DO RÁDIO
-// =====================================================
-
-function RadioInterpretationCard({
-  endpoint,
-}: {
-  endpoint: EndpointTechnical;
-}) {
-  const interpretation = endpoint.radioInterpretation;
-
-  const recognized = interpretation.status === "recognized";
-  const partial = interpretation.status === "partial";
+  if (items.length === 0) return null;
 
   return (
-    <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h5 className="font-semibold text-blue-900">
-          Interpretação do modelo de rádio
-        </h5>
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <h5 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
+        <Activity className="h-4 w-4 text-blue-600" />
+        {title}
+      </h5>
 
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-semibold ${
-            recognized
-              ? "bg-green-100 text-green-800"
-              : partial
-                ? "bg-amber-100 text-amber-800"
-                : "bg-red-100 text-red-800"
-          }`}
-        >
-          {recognized
-            ? "Modelo reconhecido"
-            : partial
-              ? "Interpretação parcial"
-              : "Modelo não reconhecido"}
-        </span>
-      </div>
-
-      <div className="mb-3 rounded-lg border border-blue-100 bg-white p-3">
-        <p className="text-xs text-gray-500">
-          Modelo original do CSV
-        </p>
-        <p className="mt-1 break-all font-semibold text-gray-800">
-          {interpretation.raw || "Não informado"}
-        </p>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[
-          ["IDU", interpretation.idu],
-          ["ODU", interpretation.odu],
-          ["Potência", interpretation.power],
-          ["Frequência", interpretation.frequency],
-          ["Largura de banda", interpretation.bandwidth],
-          ["Modulação", interpretation.modulation],
-          ["Capacidade", interpretation.capacity],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-lg bg-white p-3">
-            <p className="text-xs text-gray-500">{label}</p>
-            <p className="mt-1 break-words text-sm font-semibold text-gray-800">
-              {value || "Não identificado"}
-            </p>
+      <div className="grid gap-x-6 sm:grid-cols-2">
+        {items.map((item, index) => (
+          <div
+            key={`${item.label}-${index}`}
+            className="flex items-start justify-between gap-3 border-b border-slate-100 py-2 text-xs"
+          >
+            <span className="text-slate-500">{item.label}</span>
+            <span className="text-right font-semibold text-slate-800">
+              {item.value}
+            </span>
           </div>
         ))}
       </div>
-
-      {!recognized && (
-        <p className="mt-3 text-xs text-amber-800">
-          A nomenclatura original foi preservada. Os campos
-          identificados são apenas uma interpretação parcial
-          e precisam de conferência.
-        </p>
-      )}
     </div>
   );
 }
 
-// =====================================================
-// PÁGINA PRINCIPAL
-// =====================================================
+// ======================================================
+// CONVERSÃO DOS REGISTROS
+// ======================================================
+
+function createPreview(csvText: string): CsvPreview {
+  const cleanText = csvText.replace(/^\uFEFF/, "");
+  const delimiter = detectDelimiter(cleanText);
+  const parsed = parseCsv(cleanText, delimiter);
+
+  if (parsed.length < 2) {
+    throw new Error(
+      "O CSV não possui registros suficientes para importação."
+    );
+  }
+
+  const headers = parsed[0].map((header) => header.trim());
+  const normalizedHeaders = headers.map(normalizeHeader);
+
+  if (
+    !normalizedHeaders.includes("sitename1") ||
+    !normalizedHeaders.includes("sitename2")
+  ) {
+    throw new Error(
+      "Não foram identificadas as colunas Site name 1 e Site name 2. Verifique se o arquivo foi exportado pelo Pathloss."
+    );
+  }
+
+  const hasRadio1 = normalizedHeaders.includes("radiomodel1");
+  const hasRadio2 = normalizedHeaders.includes("radiomodel2");
+
+  if (!hasRadio1 || !hasRadio2) {
+    throw new Error(
+      "Não foram identificadas as colunas Radio model 1 e Radio model 2 no arquivo."
+    );
+  }
+
+  const rows: CsvLink[] = parsed
+    .slice(1)
+    .map((values, index) => {
+      const raw: Record<string, string> = {};
+
+      headers.forEach((header, columnIndex) => {
+        raw[header] = values[columnIndex] ?? "";
+      });
+
+      const site1 = getColumn(headers, values, ["sitename1"]);
+      const site2 = getColumn(headers, values, ["sitename2"]);
+
+      const radioRaw1 = getRadioColumn(headers, values, "1");
+      const radioRaw2 = getRadioColumn(headers, values, "2");
+
+      const radio1 = interpretRadioModel(radioRaw1);
+      const radio2 = interpretRadioModel(radioRaw2);
+
+      // Modelos de antena dos dois extremos do enlace.
+      const antenna1 = getColumn(headers, values, ["antennamodel1"]);
+      const antenna2 = getColumn(headers, values, ["antennamodel2"]);
+
+      // Diâmetro extraído dos dois primeiros dígitos após o hífen.
+      const antennaDiameter1 = extractAntennaDiameter(antenna1);
+      const antennaDiameter2 = extractAntennaDiameter(antenna2);
+
+      // AEV calculado individualmente para cada site.
+      const aev1 = calculateAev(antennaDiameter1);
+      const aev2 = calculateAev(antennaDiameter2);
+
+      // Ganhos e alturas permanecem independentes do diâmetro.
+      const antennaGainDbi1 = getColumn(headers, values, ["antennagaindbi1"]);
+      const antennaGainDbi2 = getColumn(headers, values, ["antennagaindbi2"]);
+      const antennaGainDbd1 = getColumn(headers, values, ["antennagaindbd1"]);
+      const antennaGainDbd2 = getColumn(headers, values, ["antennagaindbd2"]);
+      const antennaHeight1 = getColumn(headers, values, [
+        "antennaheightm1",
+        "antennaheight1",
+      ]);
+      const antennaHeight2 = getColumn(headers, values, [
+        "antennaheightm2",
+        "antennaheight2",
+      ]);
+
+      const performance = getPerformance(headers, values);
+      const issues: string[] = [];
+
+      if (!site1) issues.push("Site 1 não identificado");
+      if (!site2) issues.push("Site 2 não identificado");
+      if (!radioRaw1) issues.push("Radio model 1 não identificado");
+      if (!radioRaw2) issues.push("Radio model 2 não identificado");
+
+      if (radioRaw1 && !radio1.idu) {
+        issues.push("IDU do rádio 1 não identificada");
+      }
+      if (radioRaw2 && !radio2.idu) {
+        issues.push("IDU do rádio 2 não identificada");
+      }
+      if (radioRaw1 && !radio1.capacity) {
+        issues.push("Capacidade do rádio 1 não identificada");
+      }
+      if (radioRaw2 && !radio2.capacity) {
+        issues.push("Capacidade do rádio 2 não identificada");
+      }
+
+      return {
+        id: index + 1,
+        site1,
+        site2,
+        latitude1: getColumn(headers, values, ["latitude1"]),
+        latitude2: getColumn(headers, values, ["latitude2"]),
+        longitude1: getColumn(headers, values, ["longitude1"]),
+        longitude2: getColumn(headers, values, ["longitude2"]),
+        azimuth1: getColumn(headers, values, ["trueazimuth1"]),
+        azimuth2: getColumn(headers, values, ["trueazimuth2"]),
+        verticalAngle1: getColumn(headers, values, ["verticalangle1"]),
+        verticalAngle2: getColumn(headers, values, ["verticalangle2"]),
+        elevation1: getColumn(headers, values, ["elevationm1", "elevation1"]),
+        elevation2: getColumn(headers, values, ["elevationm2", "elevation2"]),
+        antenna1,
+        antenna2,
+        antennaDiameter1,
+        antennaDiameter2,
+        aev1,
+        aev2,
+        antennaGainDbi1,
+        antennaGainDbi2,
+        antennaGainDbd1,
+        antennaGainDbd2,
+        antennaHeight1,
+        antennaHeight2,
+        radio1,
+        radio2,
+        performance,
+        raw,
+        issues,
+      };
+    })
+    .filter((row) => row.site1 || row.site2);
+
+  if (rows.length === 0) {
+    throw new Error("Nenhum enlace válido foi encontrado no arquivo.");
+  }
+
+  return { headers, rows, delimiter };
+}
+
+// ======================================================
+// COMPONENTE PRINCIPAL
+// ======================================================
 
 export default function CalculosPage() {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [sites, setSites] = useState<Site[]>([]);
-  const [links, setLinks] = useState<LinkItem[]>([]);
-
-  const [selectedProject, setSelectedProject] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [preview, setPreview] = useState<PreviewItem[]>([]);
-  const [headers, setHeaders] = useState<string[]>([]);
-
+  const [projectId, setProjectId] = useState("");
+  const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(true);
-  const [processing, setProcessing] = useState(false);
+  const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [expandedRows, setExpandedRows] = useState<number[]>([]);
+  const [message, setMessage] = useState("");
+  const [preview, setPreview] = useState<CsvPreview | null>(null);
 
-  const [activeTab, setActiveTab] = useState<
-    "all" | "identified" | "warning" | "unmatched"
-  >("all");
+  // ====================================================
+  // CARREGAR PROJETOS DO SUPABASE
+  // ====================================================
 
   useEffect(() => {
+    let active = true;
+
     async function loadProjects() {
-      setLoading(true);
-      setError("");
+      try {
+        setLoading(true);
+        setError("");
 
-      const { data, error } = await supabase
-        .from("projects")
-        .select(
-          "id, project_number, requester, state, status, client_id"
-        )
-        .order("project_number");
+        const supabase = createClient();
 
-      if (error) {
-        setError(
-          "Não foi possível carregar os projetos: " + error.message
-        );
-      } else {
-        setProjects(data || []);
+        const {
+          data: projectData,
+          error: projectError,
+        } = await supabase
+          .from("projects")
+          .select(
+            "id, project_number, requester, state, status, client_id"
+          )
+          .order("created_at", { ascending: false });
+
+        if (projectError) throw projectError;
+
+        const rows = projectData ?? [];
+        const ids = rows.map((p) => p.id);
+
+        const clientsById: Record<string, string> = {};
+        const linksByProject: Record<string, number> = {};
+
+        if (ids.length > 0) {
+          const {
+            data: clientData,
+            error: clientError,
+          } = await supabase.from("clients").select("id, name");
+
+          if (clientError) throw clientError;
+
+          (clientData ?? []).forEach((client) => {
+            clientsById[client.id] = client.name;
+          });
+
+          const {
+            data: linkData,
+            error: linkError,
+          } = await supabase
+            .from("links")
+            .select("id, project_id")
+            .in("project_id", ids);
+
+          if (linkError) throw linkError;
+
+          (linkData ?? []).forEach((link) => {
+            linksByProject[link.project_id] =
+              (linksByProject[link.project_id] ?? 0) + 1;
+          });
+        }
+
+        if (!active) return;
+
+        const formattedProjects: Project[] = rows.map((p) => ({
+          ...p,
+          client_name: p.client_id
+            ? clientsById[p.client_id] ?? "Cliente não identificado"
+            : "Cliente não informado",
+          link_count: linksByProject[p.id] ?? 0,
+        }));
+
+        setProjects(formattedProjects);
+      } catch (err) {
+        console.error("Erro ao carregar projetos:", err);
+
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Não foi possível carregar os projetos."
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
       }
-
-      setLoading(false);
     }
 
     loadProjects();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useEffect(() => {
-    async function loadProjectData() {
-      if (!selectedProject) {
-        setLinks([]);
-        setSites([]);
-        return;
-      }
+  // ====================================================
+  // LEITURA DO ARQUIVO
+  // ====================================================
 
-      setLoading(true);
-      setError("");
-
-      const [linksResult, sitesResult] = await Promise.all([
-        supabase
-          .from("links")
-          .select("id, project_id, site_a_id, site_b_id, name")
-          .eq("project_id", selectedProject),
-
-        supabase
-          .from("sites")
-          .select("id, name, latitude, longitude"),
-      ]);
-
-      if (linksResult.error) {
-        setError(
-          "Erro ao carregar enlaces: " +
-            linksResult.error.message
-        );
-      } else if (sitesResult.error) {
-        setError(
-          "Erro ao carregar sites: " +
-            sitesResult.error.message
-        );
-      } else {
-        setLinks(linksResult.data || []);
-        setSites(sitesResult.data || []);
-      }
-
-      setLoading(false);
-    }
-
-    loadProjectData();
-  }, [selectedProject]);
-
-  const identified = preview.filter(
-    (item) => item.status === "identified"
-  ).length;
-
-  const warnings = preview.filter(
-    (item) => item.status === "warning"
-  ).length;
-
-  const unmatched = preview.filter(
-    (item) => item.status === "unmatched"
-  ).length;
-
-  const technicalProblems = preview.filter(
-    (item) => item.technical.warnings.length > 0
-  ).length;
-
-  const filteredPreview = useMemo(() => {
-    const term = normalize(search);
-
-    return preview.filter((item) => {
-      if (activeTab !== "all" && item.status !== activeTab) {
-        return false;
-      }
-
-      if (!term) return true;
-
-      return (
-        normalize(item.site1).includes(term) ||
-        normalize(item.site2).includes(term) ||
-        normalize(item.matchedSite1?.name || "").includes(term) ||
-        normalize(item.matchedSite2?.name || "").includes(term) ||
-        normalize(item.technical.a.radioModel).includes(term) ||
-        normalize(item.technical.b.radioModel).includes(term)
-      );
-    });
-  }, [preview, search, activeTab]);
-
-  function findNearestSite(
-    latitude: number,
-    longitude: number
-  ): { site: Site; distance: number } | null {
-    let nearest: { site: Site; distance: number } | null = null;
-
-    for (const site of sites) {
-      if (site.latitude === null || site.longitude === null) {
-        continue;
-      }
-
-      const siteLat = Number(site.latitude);
-      const siteLon = Number(site.longitude);
-
-      if (
-        !Number.isFinite(siteLat) ||
-        !Number.isFinite(siteLon)
-      ) {
-        continue;
-      }
-
-      const distance = calculateDistance(
-        latitude,
-        longitude,
-        siteLat,
-        siteLon
-      );
-
-      if (distance <= MAX_DISTANCE) {
-        if (!nearest || distance < nearest.distance) {
-          nearest = { site, distance };
-        }
-      }
-    }
-
-    return nearest;
-  }
-
-  async function handleFile(
+  async function handleFileChange(
     event: ChangeEvent<HTMLInputElement>
   ) {
-    const file = event.target.files?.[0];
+    const selectedFile = event.target.files?.[0];
 
-    if (!file) return;
+    setMessage("");
+    setPreview(null);
 
-    setError("");
-    setPreview([]);
-    setHeaders([]);
-    setExpandedRows([]);
-    setFileName(file.name);
+    if (!selectedFile) return;
 
-    if (!selectedProject) {
-      setError("Selecione primeiro o projeto da importação.");
+    if (!selectedFile.name.toLowerCase().endsWith(".csv")) {
+      setFile(null);
+      setMessage("Selecione um arquivo CSV do Pathloss.");
       event.target.value = "";
       return;
     }
 
-    if (!file.name.toLowerCase().endsWith(".csv")) {
-      setError("Selecione um arquivo CSV do Pathloss.");
-      event.target.value = "";
-      return;
-    }
-
-    setProcessing(true);
+    setFile(selectedFile);
+    setReading(true);
 
     try {
-      const content = await file.text();
-      const rows = parseCSV(content);
+      const buffer = await selectedFile.arrayBuffer();
+      let csvText = new TextDecoder("utf-8").decode(buffer);
 
-      if (rows.length < 2) {
-        throw new Error(
-          "O arquivo não possui registros para analisar."
-        );
+      if (csvText.includes("\uFFFD")) {
+        csvText = new TextDecoder("windows-1252").decode(buffer);
       }
 
-      const csvHeaders = rows[0].map((header, index) =>
-        index === 0
-          ? header.replace(/^\uFEFF/, "").trim()
-          : header.trim()
-      );
-
-      const normalizedHeaders = csvHeaders.map(normalizeHeader);
-
-      function findColumn(name: string, occurrence = 0) {
-        const matches: number[] = [];
-
-        normalizedHeaders.forEach((header, index) => {
-          if (header === normalizeHeader(name)) {
-            matches.push(index);
-          }
-        });
-
-        return matches[occurrence] ?? -1;
-      }
-
-      const site1Index = findColumn("Site name 1");
-      const site2Index = findColumn("Site name 2");
-
-      const lat1Index = findColumn("Latitude 1");
-      const lat2Index = findColumn("Latitude 2");
-      const lon1Index = findColumn("Longitude 1");
-      const lon2Index = findColumn("Longitude 2");
-
-      if (site1Index < 0 || site2Index < 0) {
-        throw new Error(
-          "Não foram encontradas as colunas Site name 1 e Site name 2."
-        );
-      }
-
-      if (
-        lat1Index < 0 ||
-        lat2Index < 0 ||
-        lon1Index < 0 ||
-        lon2Index < 0
-      ) {
-        throw new Error(
-          "O CSV precisa conter as quatro colunas de coordenadas."
-        );
-      }
-
-      if (links.length === 0) {
-        throw new Error(
-          "Este projeto não possui enlaces cadastrados."
-        );
-      }
-
-      if (sites.length === 0) {
-        throw new Error(
-          "Não foi possível localizar os sites cadastrados."
-        );
-      }
-
-      const records: PreviewItem[] = rows
-        .slice(1)
-        .map((row, index) => {
-          const site1 = row[site1Index] || "";
-          const site2 = row[site2Index] || "";
-
-          const technical = createTechnicalData(
-            row,
-            csvHeaders
-          );
-
-          const lat1 = parseCoordinate(
-            row[lat1Index] || "",
-            "latitude"
-          );
-
-          const lat2 = parseCoordinate(
-            row[lat2Index] || "",
-            "latitude"
-          );
-
-          const lon1 = parseCoordinate(
-            row[lon1Index] || "",
-            "longitude"
-          );
-
-          const lon2 = parseCoordinate(
-            row[lon2Index] || "",
-            "longitude"
-          );
-
-          if (
-            lat1 === null ||
-            lat2 === null ||
-            lon1 === null ||
-            lon2 === null
-          ) {
-            return {
-              row: index + 2,
-              site1,
-              site2,
-              matchedLink: null,
-              matchedSite1: null,
-              matchedSite2: null,
-              distance1: null,
-              distance2: null,
-              status: "unmatched" as MatchStatus,
-              error:
-                "Coordenadas ausentes ou inválidas no CSV.",
-              technical,
-            };
-          }
-
-          const nearest1 = findNearestSite(lat1, lon1);
-          const nearest2 = findNearestSite(lat2, lon2);
-
-          if (!nearest1 || !nearest2) {
-            return {
-              row: index + 2,
-              site1,
-              site2,
-              matchedLink: null,
-              matchedSite1: nearest1?.site || null,
-              matchedSite2: nearest2?.site || null,
-              distance1: nearest1?.distance ?? null,
-              distance2: nearest2?.distance ?? null,
-              status: "unmatched" as MatchStatus,
-              error:
-                !nearest1 && !nearest2
-                  ? "Nenhum dos sites foi localizado em até 500 metros."
-                  : !nearest1
-                    ? "Site 1 não localizado em até 500 metros."
-                    : "Site 2 não localizado em até 500 metros.",
-              technical,
-            };
-          }
-
-          const matchedLink =
-            links.find(
-              (link) =>
-                (link.site_a_id === nearest1.site.id &&
-                  link.site_b_id === nearest2.site.id) ||
-                (link.site_a_id === nearest2.site.id &&
-                  link.site_b_id === nearest1.site.id)
-            ) || null;
-
-          if (!matchedLink) {
-            return {
-              row: index + 2,
-              site1,
-              site2,
-              matchedLink: null,
-              matchedSite1: nearest1.site,
-              matchedSite2: nearest2.site,
-              distance1: nearest1.distance,
-              distance2: nearest2.distance,
-              status: "unmatched" as MatchStatus,
-              error:
-                "Os dois sites foram localizados, mas não existe esse enlace no projeto.",
-              technical,
-            };
-          }
-
-          const status: MatchStatus =
-            nearest1.distance <= AUTO_LIMIT &&
-            nearest2.distance <= AUTO_LIMIT
-              ? "identified"
-              : "warning";
-
-          return {
-            row: index + 2,
-            site1,
-            site2,
-            matchedLink,
-            matchedSite1: nearest1.site,
-            matchedSite2: nearest2.site,
-            distance1: nearest1.distance,
-            distance2: nearest2.distance,
-            status,
-            error:
-              status === "warning"
-                ? "Correspondência encontrada com distância superior a 50 metros. Conferir."
-                : null,
-            technical,
-          };
-        });
-
-      setHeaders(csvHeaders);
-      setPreview(records);
-      setActiveTab("all");
+      setPreview(createPreview(csvText));
     } catch (err) {
-      setError(
+      console.error("Erro na leitura do CSV:", err);
+      setPreview(null);
+      setMessage(
         err instanceof Error
           ? err.message
-          : "Erro ao processar o arquivo."
+          : "Não foi possível interpretar o arquivo CSV."
       );
     } finally {
-      setProcessing(false);
-      event.target.value = "";
+      setReading(false);
     }
   }
 
-  function toggleRow(row: number) {
-    setExpandedRows((current) =>
-      current.includes(row)
-        ? current.filter((item) => item !== row)
-        : [...current, row]
-    );
+  // ====================================================
+  // LIMPAR ARQUIVO
+  // ====================================================
+
+  function clearFile() {
+    setFile(null);
+    setPreview(null);
+    setMessage("");
+
+    const input = document.getElementById(
+      "pathloss-file"
+    ) as HTMLInputElement | null;
+
+    if (input) input.value = "";
   }
 
-  const selectedProjectInfo = projects.find(
-    (project) => project.id === selectedProject
+  // ====================================================
+  // INDICADORES
+  // ====================================================
+
+  const selectedProject = projects.find(
+    (project) => project.id === projectId
   );
 
-  function renderEndpoint(
-    title: string,
-    endpoint: EndpointTechnical
-  ) {
-    return (
-      <div className="rounded-xl border border-gray-200 bg-white p-4">
-        <h4 className="mb-4 flex items-center gap-2 font-semibold text-gray-800">
-          <Antenna size={18} className="text-blue-700" />
-          {title}
-        </h4>
+  const totalRows = preview?.rows.length ?? 0;
+  const rowsWithIssues =
+    preview?.rows.filter((row) => row.issues.length > 0).length ?? 0;
+  const validRows = totalRows - rowsWithIssues;
 
-        <RadioInterpretationCard endpoint={endpoint} />
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <TechnicalField
-            label="Modelo da antena"
-            value={endpoint.antennaModel}
-          />
-          <TechnicalField
-            label="Ganho"
-            value={endpoint.antennaGainDbi}
-            unit=" dBi"
-          />
-          <TechnicalField
-            label="Ganho alternativo"
-            value={endpoint.antennaGainDbd}
-            unit=" dBd"
-          />
-          <TechnicalField
-            label="Altura"
-            value={endpoint.antennaHeight}
-            unit=" m"
-          />
-          <TechnicalField
-            label="Azimute verdadeiro"
-            value={endpoint.azimuth}
-            unit="°"
-          />
-          <TechnicalField
-            label="Ângulo vertical"
-            value={endpoint.verticalAngle}
-            unit="°"
-          />
-          <TechnicalField
-            label="Elevação do terreno"
-            value={endpoint.elevation}
-            unit=" m"
-          />
-          <TechnicalField
-            label="Modelo do rádio"
-            value={endpoint.radioModel}
-          />
-          <TechnicalField
-            label="Configuração"
-            value={endpoint.configuration}
-          />
-          <TechnicalField
-            label="Potência TX"
-            value={endpoint.txPowerDbm}
-            unit=" dBm"
-          />
-          <TechnicalField
-            label="Potência TX alternativa"
-            value={endpoint.txPowerWatts}
-            unit=" W"
-          />
-          <TechnicalField
-            label="EIRP"
-            value={endpoint.eirp}
-            unit=" dBm"
-          />
-          <TechnicalField
-            label="Sinal recebido"
-            value={endpoint.receiveSignal}
-            unit=" dBm"
-          />
-          <TechnicalField
-            label="Limiar de recepção"
-            value={endpoint.receiveThreshold}
-            unit=" dBm"
-          />
-          <TechnicalField
-            label="Net path loss"
-            value={endpoint.netPathLoss}
-            unit=" dB"
-          />
-          <TechnicalField
-            label="Diversity net path loss"
-            value={endpoint.diversityNetPathLoss}
-            unit=" dB"
-          />
-          <TechnicalField
-            label="Thermal fade margin"
-            value={endpoint.thermalFadeMargin}
-            unit=" dB"
-          />
-          <TechnicalField
-            label="Effective fade margin"
-            value={endpoint.effectiveFadeMargin}
-            unit=" dB"
-          />
-          <TechnicalField
-            label="Disponibilidade anual"
-            value={endpoint.annualAvailability}
-            unit=" %"
-          />
-          <TechnicalField
-            label="Indisponibilidade anual"
-            value={endpoint.annualUnavailability}
-            unit=" %"
-          />
-          <TechnicalField
-            label="Polarização da ocorrência"
-            value={endpoint.polarization}
-          />
-        </div>
-
-        <div className="mt-4">
-          <p className="mb-2 text-sm font-medium text-gray-700">
-            Frequências TX1 a TX12
-          </p>
-
-          {endpoint.txChannels.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {endpoint.txChannels.map((channel) => (
-                <span
-                  key={channel}
-                  className="rounded-md bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800"
-                >
-                  {channel}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-gray-400">
-              Nenhuma frequência TX adicional informada.
-            </p>
-          )}
-        </div>
-      </div>
-    );
-  }
+  // ====================================================
+  // EXIBIÇÃO
+  // ====================================================
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-6">
+      {/* CABEÇALHO */}
+      <div className="flex items-center gap-3">
+        <div className="rounded-xl bg-blue-100 p-3">
+          <Calculator className="h-6 w-6 text-[#123b65]" />
+        </div>
         <div>
-          <div className="flex items-center gap-2 text-sm text-gray-500">
-            Engenharia
-            <ArrowRight size={14} />
-            Cálculos
-          </div>
-
-          <h1 className="mt-2 flex items-center gap-3 text-2xl font-bold text-gray-900">
-            <Calculator className="text-blue-700" size={27} />
+          <h2 className="text-2xl font-bold text-[#123b65]">
             Cálculos de Enlaces
-          </h1>
-
-          <p className="mt-1 text-sm text-gray-500">
-            Importação, validação e controle dos resultados do Pathloss.
-          </p>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
-        <Info size={20} className="shrink-0" />
-        <div>
-          <strong>Modo de validação — somente leitura.</strong>
-          <p className="mt-1">
-            Nenhum dado técnico será gravado ou atualizado no Supabase.
-          </p>
-        </div>
-      </div>
-
-      {error && (
-        <div className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          <AlertTriangle size={19} className="mt-0.5 shrink-0" />
-          {error}
-        </div>
-      )}
-
-      <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center gap-2">
-          <FolderOpen className="text-blue-700" size={20} />
-          <h2 className="font-semibold text-gray-900">
-            Projeto da importação
           </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Importação e controle das revisões dos estudos Pathloss.
+          </p>
         </div>
+      </div>
 
-        <label className="mb-2 block text-sm font-medium text-gray-700">
-          Selecione o projeto
-        </label>
-
-        <select
-          value={selectedProject}
-          onChange={(event) => {
-            setSelectedProject(event.target.value);
-            setPreview([]);
-            setHeaders([]);
-            setFileName("");
-            setExpandedRows([]);
-            setError("");
-          }}
-          className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-        >
-          <option value="">Selecione um projeto...</option>
-
-          {projects.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.project_number || "Sem número"} —{" "}
-              {project.requester || "Sem solicitante"} —{" "}
-              {project.state || ""}
-            </option>
-          ))}
-        </select>
-
-        {selectedProjectInfo && (
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-lg bg-gray-50 p-3">
-              <span className="text-xs text-gray-500">Projeto</span>
-              <p className="mt-1 font-semibold text-gray-800">
-                {selectedProjectInfo.project_number || "-"}
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-gray-50 p-3">
-              <span className="text-xs text-gray-500">
-                Enlaces cadastrados
-              </span>
-              <p className="mt-1 font-semibold text-gray-800">
-                {links.length}
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-gray-50 p-3">
-              <span className="text-xs text-gray-500">Estado</span>
-              <p className="mt-1 font-semibold text-gray-800">
-                {selectedProjectInfo.state || "-"}
-              </p>
-            </div>
+      {/* INDICADORES */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3">
+            <FolderKanban className="h-5 w-5 text-blue-600" />
+            <span className="text-sm text-slate-500">
+              Projeto selecionado
+            </span>
           </div>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center gap-2">
-          <Upload className="text-blue-700" size={20} />
-          <h2 className="font-semibold text-gray-900">
-            Leitura do Pathloss
-          </h2>
+          <p className="mt-3 text-lg font-semibold text-slate-800">
+            {selectedProject
+              ? `Projeto ${selectedProject.project_number}`
+              : "Aguardando seleção"}
+          </p>
         </div>
 
-        <div className="rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 p-8 text-center">
-          <FileSpreadsheet
-            size={38}
-            className="mx-auto mb-3 text-green-700"
-          />
-
-          <p className="font-medium text-gray-800">
-            Selecione o relatório CSV do Pathloss
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3">
+            <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
+            <span className="text-sm text-slate-500">
+              Arquivo de importação
+            </span>
+          </div>
+          <p className="mt-3 text-lg font-semibold text-slate-800">
+            {reading
+              ? "Lendo arquivo..."
+              : file
+                ? "Arquivo selecionado"
+                : "Não selecionado"}
           </p>
+        </div>
 
-          <p className="mt-1 text-sm text-gray-500">
-            A página interpretará os parâmetros técnicos de cada enlace.
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-3">
+            <History className="h-5 w-5 text-violet-600" />
+            <span className="text-sm text-slate-500">
+              Enlaces no projeto
+            </span>
+          </div>
+          <p className="mt-3 text-lg font-semibold text-slate-800">
+            {selectedProject ? selectedProject.link_count : "—"}
           </p>
-
-          <label
-            className={`mt-5 inline-flex cursor-pointer items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-white ${
-              selectedProject
-                ? "bg-blue-700 hover:bg-blue-800"
-                : "cursor-not-allowed bg-gray-400"
-            }`}
-          >
-            <Upload size={17} />
-            Selecionar arquivo CSV
-
-            <input
-              type="file"
-              accept=".csv,text/csv"
-              disabled={!selectedProject || loading || processing}
-              onChange={handleFile}
-              className="hidden"
-            />
-          </label>
-
-          {fileName && (
-            <p className="mt-4 text-sm text-gray-600">
-              Arquivo selecionado: <strong>{fileName}</strong>
-            </p>
-          )}
-
-          {processing && (
-            <p className="mt-4 flex items-center justify-center gap-2 text-sm text-blue-700">
-              <RefreshCw size={16} className="animate-spin" />
-              Interpretando dados técnicos...
-            </p>
-          )}
         </div>
       </div>
 
-      {preview.length > 0 && (
-        <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {[
-              {
-                label: "Registros encontrados",
-                value: preview.length,
-                color: "text-gray-900",
-              },
-              {
-                label: "Identificados",
-                value: identified,
-                color: "text-green-700",
-              },
-              {
-                label: "Conferir localização",
-                value: warnings,
-                color: "text-amber-600",
-              },
-              {
-                label: "Não identificados",
-                value: unmatched,
-                color: "text-red-700",
-              },
-              {
-                label: "Com alertas técnicos",
-                value: technicalProblems,
-                color: "text-amber-700",
-              },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm"
+      {/* 1. SELEÇÃO DO PROJETO */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="mb-5 flex items-center gap-3">
+          <div className="rounded-lg bg-blue-50 p-2">
+            <FolderKanban className="h-5 w-5 text-[#123b65]" />
+          </div>
+          <div>
+            <h3 className="font-semibold text-slate-800">
+              1. Selecionar projeto
+            </h3>
+            <p className="text-sm text-slate-500">
+              Escolha o projeto que receberá a importação.
+            </p>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center gap-2 py-4 text-sm text-slate-500">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            Carregando projetos...
+          </div>
+        ) : error ? (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium text-red-700">
+              <AlertCircle className="h-5 w-5" />
+              Erro ao carregar projetos
+            </div>
+            <p className="mt-2 text-sm text-red-600">{error}</p>
+          </div>
+        ) : projects.length === 0 ? (
+          <div className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
+            Nenhum projeto cadastrado foi encontrado.
+          </div>
+        ) : (
+          <>
+            <label className="mb-2 block text-sm font-medium text-slate-700">
+              Projeto
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+              <select
+                value={projectId}
+                onChange={(event) => {
+                  setProjectId(event.target.value);
+                  setFile(null);
+                  setPreview(null);
+                  setMessage("");
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               >
-                <p className="text-sm text-gray-500">{item.label}</p>
-                <p className={`mt-2 text-3xl font-bold ${item.color}`}>
-                  {item.value}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-            <h2 className="font-semibold text-gray-900">
-              Critérios de identificação geográfica
-            </h2>
-
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-lg bg-green-50 p-3">
-                <p className="text-sm font-semibold text-green-800">
-                  Até 50 metros
-                </p>
-                <p className="mt-1 text-xs text-green-700">
-                  Identificação automática.
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-amber-50 p-3">
-                <p className="text-sm font-semibold text-amber-800">
-                  50 a 500 metros
-                </p>
-                <p className="mt-1 text-xs text-amber-700">
-                  Identificação com alerta.
-                </p>
-              </div>
-
-              <div className="rounded-lg bg-gray-100 p-3">
-                <p className="text-sm font-semibold text-gray-800">
-                  Acima de 500 metros
-                </p>
-                <p className="mt-1 text-xs text-gray-600">
-                  Não identificado.
-                </p>
-              </div>
+                <option value="">Selecione um projeto...</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    Projeto {project.project_number} — {project.client_name} —{" "}
+                    {project.state ?? "UF não informada"}
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
 
-          <div className="rounded-xl border border-gray-200 bg-white shadow-sm">
-            <div className="border-b border-gray-200 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            {selectedProject && (
+              <div className="mt-4 grid gap-3 rounded-lg bg-slate-50 p-4 sm:grid-cols-3">
                 <div>
-                  <h2 className="font-semibold text-gray-900">
-                    Prévia dos enlaces
-                  </h2>
-                  <p className="mt-1 text-sm text-gray-500">
-                    Identificação geográfica e interpretação técnica.
+                  <p className="text-xs text-slate-500">Solicitante</p>
+                  <p className="mt-1 text-sm font-medium text-slate-800">
+                    {selectedProject.requester || "Não informado"}
                   </p>
                 </div>
-
-                <div className="relative">
-                  <Search
-                    size={16}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-                  />
-                  <input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Pesquisar enlace ou rádio..."
-                    className="rounded-lg border border-gray-300 py-2 pl-9 pr-3 text-sm outline-none focus:border-blue-500"
-                  />
+                <div>
+                  <p className="text-xs text-slate-500">Cliente</p>
+                  <p className="mt-1 text-sm font-medium text-slate-800">
+                    {selectedProject.client_name}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">
+                    Quantidade de enlaces
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-slate-800">
+                    {selectedProject.link_count}
+                  </p>
                 </div>
               </div>
+            )}
+          </>
+        )}
+      </section>
 
-              <div className="mt-4 flex flex-wrap gap-2">
-                {(
-                  [
-                    ["all", "Todos"],
-                    ["identified", "Identificados"],
-                    ["warning", "Conferir"],
-                    ["unmatched", "Não identificados"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => setActiveTab(value)}
-                    className={`rounded-lg px-3 py-2 text-xs font-semibold ${
-                      activeTab === value
-                        ? "bg-blue-700 text-white"
-                        : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+      {/* 2. IMPORTAÇÃO */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="mb-5 flex items-center gap-3">
+          <div className="rounded-lg bg-emerald-50 p-2">
+            <Upload className="h-5 w-5 text-emerald-700" />
+          </div>
+          <div>
+            <h3 className="font-semibold text-slate-800">
+              2. Importar arquivo Pathloss
+            </h3>
+            <p className="text-sm text-slate-500">
+              Selecione o CSV contendo os enlaces do projeto.
+            </p>
+          </div>
+        </div>
+
+        <label
+          htmlFor="pathloss-file"
+          className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition ${
+            !projectId
+              ? "cursor-not-allowed border-slate-200 bg-slate-100 opacity-60"
+              : "cursor-pointer border-slate-300 bg-slate-50 hover:border-blue-400 hover:bg-blue-50/40"
+          }`}
+        >
+          <Upload className="mb-3 h-9 w-9 text-slate-400" />
+          <span className="font-semibold text-slate-700">
+            Clique para selecionar o arquivo CSV
+          </span>
+          <span className="mt-2 text-xs text-slate-400">
+            Arquivo exportado pelo Pathloss
+          </span>
+          <input
+            id="pathloss-file"
+            type="file"
+            accept=".csv,text/csv"
+            onChange={handleFileChange}
+            disabled={!projectId || reading}
+            className="hidden"
+          />
+        </label>
+
+        {!projectId && (
+          <p className="mt-2 text-xs text-amber-700">
+            Selecione primeiro um projeto para habilitar a importação.
+          </p>
+        )}
+
+        {file && (
+          <div className="mt-4 flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <FileSpreadsheet className="h-6 w-6 shrink-0 text-emerald-700" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-emerald-900">
+                  {file.name}
+                </p>
+                <p className="text-xs text-emerald-700">
+                  {(file.size / 1024).toFixed(1)} KB
+                </p>
               </div>
+            </div>
+            <button
+              type="button"
+              onClick={clearFile}
+              disabled={reading}
+              className="rounded-lg p-2 text-slate-500 hover:bg-white hover:text-red-600"
+              title="Remover arquivo"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        )}
+
+        {reading && (
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
+            <Loader2 className="h-5 w-5 animate-spin" />
+            Lendo e interpretando os dados do Pathloss...
+          </div>
+        )}
+
+        {message && (
+          <div className="mt-4 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            {message}
+          </div>
+        )}
+      </section>
+
+      {/* 3. PRÉVIA DA IMPORTAÇÃO */}
+      {preview && (
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="border-b border-slate-200 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="rounded-lg bg-blue-50 p-2">
+                  <Eye className="h-5 w-5 text-[#123b65]" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-slate-800">
+                    3. Prévia da importação
+                  </h3>
+                  <p className="text-sm text-slate-500">
+                    Dados interpretados do arquivo CSV.
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+                Leitura concluída
+              </span>
+            </div>
+
+            <div className="mt-5 grid gap-3 sm:grid-cols-3">
+              <div className="rounded-lg border border-slate-200 p-4">
+                <div className="flex items-center gap-2 text-slate-500">
+                  <Radio className="h-4 w-4" />
+                  <span className="text-xs">Enlaces encontrados</span>
+                </div>
+                <p className="mt-2 text-2xl font-bold text-slate-800">
+                  {totalRows}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+                <div className="flex items-center gap-2 text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span className="text-xs">
+                    Sem inconsistências básicas
+                  </span>
+                </div>
+                <p className="mt-2 text-2xl font-bold text-emerald-800">
+                  {validRows}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+                <div className="flex items-center gap-2 text-amber-700">
+                  <AlertTriangle className="h-4 w-4" />
+                  <span className="text-xs">Com inconsistências</span>
+                </div>
+                <p className="mt-2 text-2xl font-bold text-amber-800">
+                  {rowsWithIssues}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* TABELA DE ENLACES */}
+          <div className="border-b border-slate-200 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <Table className="h-5 w-5 text-[#123b65]" />
+              <h4 className="font-semibold text-slate-800">
+                Enlaces identificados
+              </h4>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                  <tr>
-                    <th className="px-4 py-3">Detalhes</th>
-                    <th className="px-4 py-3">Linha</th>
-                    <th className="px-4 py-3">Site 1 CSV</th>
-                    <th className="px-4 py-3">Site cadastrado 1</th>
-                    <th className="px-4 py-3">Distância 1</th>
-                    <th className="px-4 py-3">Site 2 CSV</th>
-                    <th className="px-4 py-3">Site cadastrado 2</th>
-                    <th className="px-4 py-3">Distância 2</th>
-                    <th className="px-4 py-3">Identificação</th>
+              <table className="w-full min-w-[1250px] border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500">
+                    <th className="px-3 py-3">#</th>
+                    <th className="px-3 py-3">Site 1</th>
+                    <th className="px-3 py-3">Site 2</th>
+                    <th className="px-3 py-3">Rádio 1</th>
+                    <th className="px-3 py-3">Rádio 2</th>
+                    <th className="px-3 py-3">Modulação</th>
+                    <th className="px-3 py-3">Capacidade</th>
+                    <th className="px-3 py-3">AEV Site 1</th>
+                    <th className="px-3 py-3">AEV Site 2</th>
+                    <th className="px-3 py-3">Situação</th>
                   </tr>
                 </thead>
-
-                <tbody className="divide-y divide-gray-100">
-                  {filteredPreview.map((item) => (
-                    <Fragment key={item.row}>
-                      <tr className="hover:bg-gray-50">
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => toggleRow(item.row)}
-                            className="flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50"
-                          >
-                            {expandedRows.includes(item.row)
-                              ? "Fechar"
-                              : "Ver técnica"}
-                            <ChevronDown
-                              size={14}
-                              className={
-                                expandedRows.includes(item.row)
-                                  ? "rotate-180"
-                                  : ""
-                              }
-                            />
-                          </button>
-                        </td>
-
-                        <td className="px-4 py-3 text-gray-500">
-                          {item.row}
-                        </td>
-
-                        <td className="px-4 py-3 font-medium text-gray-800">
-                          {item.site1 || "-"}
-                        </td>
-
-                        <td className="px-4 py-3 text-gray-700">
-                          {item.matchedSite1?.name || "-"}
-                        </td>
-
-                        <td className="px-4 py-3 text-gray-600">
-                          {formatDistance(item.distance1)}
-                        </td>
-
-                        <td className="px-4 py-3 font-medium text-gray-800">
-                          {item.site2 || "-"}
-                        </td>
-
-                        <td className="px-4 py-3 text-gray-700">
-                          {item.matchedSite2?.name || "-"}
-                        </td>
-
-                        <td className="px-4 py-3 text-gray-600">
-                          {formatDistance(item.distance2)}
-                        </td>
-
-                        <td className="px-4 py-3">
-                          {item.status === "identified" ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-green-50 px-3 py-1 text-xs font-medium text-green-700">
-                              <CheckCircle2 size={14} />
-                              Identificado
-                            </span>
-                          ) : item.status === "warning" ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700">
-                              <AlertTriangle size={14} />
-                              Conferir
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-red-700">
-                              <AlertTriangle size={14} />
-                              Não identificado
-                            </span>
-                          )}
-
-                          {item.error && (
-                            <p className="mt-1 max-w-xs text-xs text-gray-500">
-                              {item.error}
-                            </p>
-                          )}
-                        </td>
-                      </tr>
-
-                      {expandedRows.includes(item.row) && (
-                        <tr>
-                          <td colSpan={9} className="bg-gray-50 p-4">
-                            <div className="space-y-5">
-                              <div className="flex items-center gap-2">
-                                <Activity
-                                  size={19}
-                                  className="text-blue-700"
-                                />
-                                <h3 className="font-semibold text-gray-900">
-                                  Validação técnica — {item.site1} /{" "}
-                                  {item.site2}
-                                </h3>
-                              </div>
-
-                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                <TechnicalField
-                                  label="Frequência principal"
-                                  value={item.technical.frequency}
-                                  unit=" MHz"
-                                />
-                                <TechnicalField
-                                  label="Polarização"
-                                  value={item.technical.polarization}
-                                />
-                                <TechnicalField
-                                  label="Comprimento do enlace"
-                                  value={item.technical.pathLength}
-                                  unit=" km"
-                                />
-                                <TechnicalField
-                                  label="Largura de banda"
-                                  value={item.technical.bandwidth}
-                                  unit=" MHz"
-                                />
-                                <TechnicalField
-                                  label="Modulação"
-                                  value={item.technical.modulation}
-                                />
-                                <TechnicalField
-                                  label="Capacidade"
-                                  value={item.technical.capacity}
-                                  unit=" Mbps"
-                                />
-                                <TechnicalField
-                                  label="Fabricante"
-                                  value={item.technical.manufacturer}
-                                />
-                                <TechnicalField
-                                  label="Perda em espaço livre"
-                                  value={item.technical.freeSpaceLoss}
-                                  unit=" dB"
-                                />
-                                <TechnicalField
-                                  label="Absorção atmosférica"
-                                  value={item.technical.atmosphericLoss}
-                                  unit=" dB"
-                                />
-                                <TechnicalField
-                                  label="Margem de campo"
-                                  value={item.technical.fieldMargin}
-                                  unit=" dB"
-                                />
-                                <TechnicalField
-                                  label="Perda por difração"
-                                  value={item.technical.diffractionLoss}
-                                  unit=" dB"
-                                />
-                                <TechnicalField
-                                  label="Região de chuva"
-                                  value={item.technical.rainRegion}
-                                />
-                                <TechnicalField
-                                  label="Taxa de chuva 0,01%"
-                                  value={item.technical.rainRate}
-                                  unit=" mm/h"
-                                />
-                                <TechnicalField
-                                  label="Temperatura média"
-                                  value={item.technical.temperature}
-                                  unit=" °C"
-                                />
-                                <TechnicalField
-                                  label="Fator geoclimático"
-                                  value={item.technical.geoclimaticFactor}
-                                />
-                                <TechnicalField
-                                  label="Fator de ocorrência dispersiva"
-                                  value={
-                                    item.technical.dispersiveFadeOccurrence
-                                  }
-                                />
-                              </div>
-
-                              {renderEndpoint(
-                                `Ponta A — ${
-                                  item.matchedSite1?.name || item.site1
-                                }`,
-                                item.technical.a
-                              )}
-
-                              {renderEndpoint(
-                                `Ponta B — ${
-                                  item.matchedSite2?.name || item.site2
-                                }`,
-                                item.technical.b
-                              )}
-
-                              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                                <h4 className="mb-3 flex items-center gap-2 font-semibold text-amber-900">
-                                  <AlertTriangle size={18} />
-                                  Alertas da validação técnica
-                                </h4>
-
-                                {item.technical.warnings.length > 0 ? (
-                                  <ul className="space-y-2 text-sm text-amber-800">
-                                    {item.technical.warnings.map(
-                                      (warning, index) => (
-                                        <li key={index}>
-                                          • {warning}
-                                        </li>
-                                      )
-                                    )}
-                                  </ul>
-                                ) : (
-                                  <p className="text-sm text-green-800">
-                                    Nenhum campo obrigatório ausente ou
-                                    inválido foi identificado.
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
+                <tbody>
+                  {preview.rows.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="border-b border-slate-100 hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-3 text-slate-500">{row.id}</td>
+                      <td className="px-3 py-3 font-medium text-slate-800">
+                        {row.site1 || "—"}
+                      </td>
+                      <td className="px-3 py-3 font-medium text-slate-800">
+                        {row.site2 || "—"}
+                      </td>
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio1.raw || "—"}
+                      </td>
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio2.raw || "—"}
+                      </td>
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio1.modulation ||
+                          row.radio2.modulation ||
+                          "—"}
+                      </td>
+                      <td className="px-3 py-3 text-slate-600">
+                        {row.radio1.capacity || row.radio2.capacity || "—"}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className="inline-flex rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-800">
+                          {formatAntennaValue(row.aev1, "m²")}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className="inline-flex rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-800">
+                          {formatAntennaValue(row.aev2, "m²")}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3">
+                        {row.issues.length === 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Identificado
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-700">
+                            <AlertTriangle className="h-3 w-3" />
+                            Verificar
+                          </span>
+                        )}
+                      </td>
+                    </tr>
                   ))}
                 </tbody>
               </table>
-
-              {filteredPreview.length === 0 && (
-                <p className="p-8 text-center text-sm text-gray-500">
-                  Nenhum enlace encontrado com os filtros selecionados.
-                </p>
-              )}
-            </div>
-
-            <div className="border-t border-gray-200 p-4 text-xs text-gray-500">
-              <MapPin size={14} className="mr-1 inline" />
-              Correspondência geográfica por coordenadas,
-              considerando os dois sentidos do enlace.
             </div>
           </div>
 
-          <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
-            <Clock size={19} className="mt-0.5 shrink-0" />
+          {/* DETALHAMENTO TÉCNICO */}
+          <div className="p-6">
+            <h4 className="mb-4 font-semibold text-slate-800">
+              Detalhamento técnico dos enlaces
+            </h4>
+
+            <div className="space-y-4">
+              {preview.rows.map((row) => (
+                <details
+                  key={row.id}
+                  className="group rounded-lg border border-slate-200"
+                >
+                  <summary className="cursor-pointer list-none p-4 hover:bg-slate-50">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-800">
+                          {row.site1} → {row.site2}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Enlace {row.id}
+                        </p>
+                      </div>
+                      <span className="text-xs text-blue-700">
+                        Ver parâmetros técnicos +
+                      </span>
+                    </div>
+                  </summary>
+
+                  <div className="border-t border-slate-200 bg-slate-50 p-4">
+                    {/* EQUIPAMENTOS */}
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {[row.radio1, row.radio2].map((radio, index) => (
+                        <div
+                          key={index}
+                          className="rounded-lg border border-slate-200 bg-white p-4"
+                        >
+                          <h5 className="mb-3 text-sm font-semibold text-slate-800">
+                            Equipamento — Site {index + 1}
+                          </h5>
+                          <div className="space-y-2 text-xs">
+                            {[
+                              ["Modelo original", radio.raw],
+                              ["IDU", radio.idu],
+                              ["ODU", radio.odu],
+                              ["Potência", radio.power],
+                              ["Frequência", radio.frequency],
+                              ["Largura de banda", radio.bandwidth],
+                              ["Modulação", radio.modulation],
+                              ["Capacidade", radio.capacity],
+                            ].map(([label, value]) => (
+                              <div
+                                key={label}
+                                className="flex justify-between gap-3 border-b border-slate-100 pb-2"
+                              >
+                                <span className="text-slate-500">{label}</span>
+                                <span className="text-right font-medium text-slate-800">
+                                  {value || "Não identificado"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* PARÂMETROS DOS SITES */}
+                    <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
+                      <h5 className="mb-3 text-sm font-semibold text-slate-800">
+                        Parâmetros dos sites
+                      </h5>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {/* SITE 1 */}
+                        <div>
+                          <p className="mb-2 text-xs font-semibold text-slate-700">
+                            Site 1 — {row.site1}
+                          </p>
+                          <div className="space-y-1 text-xs text-slate-600">
+                            <p>Latitude: {row.latitude1 || "—"}</p>
+                            <p>Longitude: {row.longitude1 || "—"}</p>
+                            <p>Azimute: {row.azimuth1 || "—"}</p>
+                            <p>
+                              Ângulo vertical: {row.verticalAngle1 || "—"}
+                            </p>
+                            <p>Elevação do site: {row.elevation1 || "—"}</p>
+
+                            <div className="mt-3 space-y-1 border-t border-slate-200 pt-2">
+                              <p className="font-semibold text-slate-700">
+                                Antena
+                              </p>
+                              <p>Modelo: {row.antenna1 || "—"}</p>
+                              <p>
+                                Diâmetro:{" "}
+                                {formatAntennaValue(
+                                  row.antennaDiameter1,
+                                  "m"
+                                )}
+                              </p>
+                              <p>
+                                AEV:{" "}
+                                {formatAntennaValue(row.aev1, "m²")}
+                              </p>
+                              <p>
+                                Ganho: {row.antennaGainDbi1 || "—"} dBi
+                              </p>
+                              <p>
+                                Ganho: {row.antennaGainDbd1 || "—"} dBd
+                              </p>
+                              <p>
+                                Altura da antena: {row.antennaHeight1 || "—"}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* SITE 2 */}
+                        <div>
+                          <p className="mb-2 text-xs font-semibold text-slate-700">
+                            Site 2 — {row.site2}
+                          </p>
+                          <div className="space-y-1 text-xs text-slate-600">
+                            <p>Latitude: {row.latitude2 || "—"}</p>
+                            <p>Longitude: {row.longitude2 || "—"}</p>
+                            <p>Azimute: {row.azimuth2 || "—"}</p>
+                            <p>
+                              Ângulo vertical: {row.verticalAngle2 || "—"}
+                            </p>
+                            <p>Elevação do site: {row.elevation2 || "—"}</p>
+
+                            <div className="mt-3 space-y-1 border-t border-slate-200 pt-2">
+                              <p className="font-semibold text-slate-700">
+                                Antena
+                              </p>
+                              <p>Modelo: {row.antenna2 || "—"}</p>
+                              <p>
+                                Diâmetro:{" "}
+                                {formatAntennaValue(
+                                  row.antennaDiameter2,
+                                  "m"
+                                )}
+                              </p>
+                              <p>
+                                AEV:{" "}
+                                {formatAntennaValue(row.aev2, "m²")}
+                              </p>
+                              <p>
+                                Ganho: {row.antennaGainDbi2 || "—"} dBi
+                              </p>
+                              <p>
+                                Ganho: {row.antennaGainDbd2 || "—"} dBd
+                              </p>
+                              <p>
+                                Altura da antena: {row.antennaHeight2 || "—"}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* PERFORMANCE DO ENLACE */}
+                    <div className="mt-4 space-y-4">
+                      <div className="flex items-center gap-2">
+                        <Activity className="h-5 w-5 text-blue-700" />
+                        <h5 className="text-sm font-semibold text-slate-800">
+                          Performance do enlace
+                        </h5>
+                      </div>
+
+                      <PerformanceCard
+                        title="Performance geral do enlace"
+                        items={row.performance.general}
+                      />
+
+                      <div className="grid gap-4 xl:grid-cols-2">
+                        <PerformanceCard
+                          title={`Performance — Site 1: ${row.site1}`}
+                          items={row.performance.site1}
+                        />
+                        <PerformanceCard
+                          title={`Performance — Site 2: ${row.site2}`}
+                          items={row.performance.site2}
+                        />
+                      </div>
+
+                      {row.performance.general.length === 0 &&
+                        row.performance.site1.length === 0 &&
+                        row.performance.site2.length === 0 && (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                            Nenhum indicador de performance reconhecido neste
+                            registro. Consulte as colunas originais do CSV para
+                            conferência.
+                          </div>
+                        )}
+                    </div>
+
+                    {/* INCONSISTÊNCIAS */}
+                    {row.issues.length > 0 && (
+                      <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                        <p className="mb-2 text-xs font-semibold text-amber-800">
+                          Pontos que precisam de verificação
+                        </p>
+                        {row.issues.map((issue) => (
+                          <p key={issue} className="text-xs text-amber-700">
+                            • {issue}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* COLUNAS ORIGINAIS */}
+                    <details className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                      <summary className="cursor-pointer text-xs font-medium text-blue-700">
+                        Consultar todas as colunas originais do CSV
+                      </summary>
+                      <div className="mt-3 space-y-2">
+                        {Object.entries(row.raw).map(([key, value]) => (
+                          <div
+                            key={key}
+                            className="grid grid-cols-2 gap-3 border-b border-slate-100 pb-2 text-xs"
+                          >
+                            <span className="text-slate-500">{key}</span>
+                            <span className="break-all text-slate-800">
+                              {value || "—"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  </div>
+                </details>
+              ))}
+            </div>
+          </div>
+
+          {/* SEGURANÇA */}
+          <div className="border-t border-blue-200 bg-blue-50 p-5">
+            <div className="flex items-start gap-3">
+              <FileCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
+              <div>
+                <h4 className="font-semibold text-blue-900">
+                  Prévia concluída — nenhuma gravação realizada
+                </h4>
+                <p className="mt-1 text-sm text-blue-800">
+                  Os dados foram lidos e interpretados somente no navegador.
+                  Nenhum enlace, cálculo ou revisão foi inserido ou atualizado
+                  no Supabase.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 4. REGRAS DE ATUALIZAÇÃO */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="mb-5 flex items-center gap-3">
+          <RefreshCw className="h-5 w-5 text-[#123b65]" />
+          <h3 className="font-semibold text-slate-800">
+            4. Regras de atualização
+          </h3>
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex items-start gap-3 rounded-lg bg-slate-50 p-3">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-600" />
             <div>
-              <strong>Prévia exclusivamente para validação.</strong>
-              <p className="mt-1">
-                Os dados são interpretados localmente no navegador.
-                Nenhum resultado técnico foi gravado no Supabase.
-                Nenhum cadastro geográfico foi alterado.
-                A importação definitiva será desenvolvida em uma
-                etapa posterior.
+              <p className="text-sm font-medium text-slate-800">
+                Enlaces sem alteração
+              </p>
+              <p className="text-xs text-slate-500">
+                Manter a revisão atual.
               </p>
             </div>
           </div>
 
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <h3 className="mb-2 font-semibold text-gray-900">
-              Estrutura do arquivo analisado
+          <div className="flex items-start gap-3 rounded-lg bg-slate-50 p-3">
+            <RefreshCw className="mt-0.5 h-5 w-5 text-blue-600" />
+            <div>
+              <p className="text-sm font-medium text-slate-800">
+                Enlaces com alteração
+              </p>
+              <p className="text-xs text-slate-500">
+                Criar nova revisão e preservar o histórico.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-lg bg-slate-50 p-3">
+            <AlertCircle className="mt-0.5 h-5 w-5 text-amber-600" />
+            <div>
+              <p className="text-sm font-medium text-slate-800">
+                Enlaces ausentes no CSV
+              </p>
+              <p className="text-xs text-slate-500">
+                Manter a revisão atual e sinalizar como não encontrado.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* INFORMAÇÃO */}
+      <section className="rounded-xl border border-blue-200 bg-blue-50 p-5">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 text-blue-700" />
+          <div>
+            <h3 className="font-semibold text-blue-900">
+              Importação restrita ao projeto selecionado
             </h3>
-            <p className="text-sm text-gray-500">
-              {headers.length} colunas identificadas no cabeçalho
-              original. Os campos duplicados são preservados por
-              posição, sem sobrescrever valores.
+            <p className="mt-1 text-sm text-blue-800">
+              A leitura considera todos os enlaces do arquivo. Na etapa
+              seguinte, a comparação e as revisões serão vinculadas
+              exclusivamente ao projeto selecionado, preservando o histórico
+              dos demais projetos.
             </p>
           </div>
-        </>
-      )}
-
-      {loading && (
-        <div className="flex items-center justify-center gap-2 py-6 text-sm text-gray-500">
-          <RefreshCw size={17} className="animate-spin" />
-          Carregando dados...
         </div>
-      )}
+      </section>
     </div>
   );
 }
