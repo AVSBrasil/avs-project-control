@@ -432,6 +432,36 @@ const PERFORMANCE_FIELDS: Record<string, string> = {
 // IDENTIFICAR E ORGANIZAR PERFORMANCE
 // ======================================================
 
+function parsePathlossRatio(value: string): number | null {
+  const normalized = value.trim().replace(/,/g, ".");
+  if (!normalized) return null;
+
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function formatPercent(value: number): string {
+  return `${new Intl.NumberFormat("pt-BR", {
+    minimumFractionDigits: 5,
+    maximumFractionDigits: 5,
+  }).format(value)}%`;
+}
+
+function formatAnnualDowntime(unavailabilityRatio: number): string {
+  const totalSeconds = Math.round(
+    unavailabilityRatio * 365 * 24 * 60 * 60
+  );
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (hours > 0) {
+    return `${hours} h ${minutes} min ${seconds} s/ano`;
+  }
+
+  return `${minutes} min ${seconds} s/ano`;
+}
+
 function getPerformance(
   headers: string[],
   values: string[]
@@ -441,6 +471,7 @@ function getPerformance(
     site1: [],
     site2: [],
   };
+  let annualUnavailabilityOriginal: string | null = null;
 
   headers.forEach((header, index) => {
     const value = (values[index] ?? "").trim();
@@ -458,6 +489,13 @@ function getPerformance(
       base = normalized.slice(0, -1);
     }
 
+    // O valor original permanece intacto em row.raw. Aqui guardamos a
+    // indisponibilidade anual para calcular somente os indicadores exibidos.
+    if (side === "general" && base === "annualunavailabilityratio") {
+      annualUnavailabilityOriginal = value;
+      return;
+    }
+
     const label = PERFORMANCE_FIELDS[base];
     if (!label) return;
 
@@ -467,6 +505,50 @@ function getPerformance(
     else if (side === "2") performance.site2.push(item);
     else performance.general.push(item);
   });
+
+  if (annualUnavailabilityOriginal !== null) {
+    const unavailabilityRatio = parsePathlossRatio(
+      annualUnavailabilityOriginal
+    );
+
+    if (unavailabilityRatio !== null && unavailabilityRatio >= 0 && unavailabilityRatio <= 1) {
+      // Substitui apenas os campos totais calculáveis na apresentação.
+      // Os dados originais do CSV continuam preservados em row.raw.
+      const totalLabels = new Set([
+        "Disponibilidade anual total",
+        "Indisponibilidade anual total",
+        "Indisponibilidade anual total em minutos",
+      ]);
+      performance.general = performance.general.filter(
+        (item) => !totalLabels.has(item.label)
+      );
+
+      performance.general.push(
+        {
+          label: "Disponibilidade anual total",
+          value: formatPercent((1 - unavailabilityRatio) * 100),
+        },
+        {
+          label: "Indisponibilidade anual total",
+          value: formatPercent(unavailabilityRatio * 100),
+        },
+        {
+          label: "Tempo indisponível estimado",
+          value: formatAnnualDowntime(unavailabilityRatio),
+        },
+        {
+          label: "Valor original Pathloss (indisponibilidade anual)",
+          value: annualUnavailabilityOriginal,
+        }
+      );
+    } else {
+      // Se o dado não puder ser interpretado com segurança, exibe o original.
+      performance.general.push({
+        label: "Indisponibilidade anual total (valor original Pathloss)",
+        value: annualUnavailabilityOriginal,
+      });
+    }
+  }
 
   return performance;
 }
