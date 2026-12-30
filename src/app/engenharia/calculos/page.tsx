@@ -700,6 +700,28 @@ function createPreview(csvText: string): CsvPreview {
 }
 
 // ======================================================
+// HASH PARA COMPARAÇÃO DE REVISÕES
+// ======================================================
+
+function normalizeSiteName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+async function calculateContentHash(value: unknown): Promise<string> {
+  const content = JSON.stringify(value);
+  const bytes = new TextEncoder().encode(content);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// ======================================================
 // COMPONENTE PRINCIPAL
 // ======================================================
 
@@ -712,6 +734,8 @@ export default function CalculosPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState<CsvPreview | null>(null);
+  const [savingImport, setSavingImport] = useState(false);
+  const [importResult, setImportResult] = useState("");
 
   // ====================================================
   // CARREGAR PROJETOS DO SUPABASE
@@ -805,6 +829,240 @@ export default function CalculosPage() {
       active = false;
     };
   }, []);
+
+  // ====================================================
+  // CONFIRMAR IMPORTAÇÃO E GRAVAÇÃO
+  // ====================================================
+
+  async function confirmImport() {
+    if (!projectId || !file || !preview || savingImport) return;
+
+    setSavingImport(true);
+    setError("");
+    setMessage("");
+    setImportResult("");
+
+    const supabase = createClient();
+    let uploadedPath = "";
+    let importRecordId = "";
+
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        throw new Error("Usuário não autenticado.");
+      }
+
+      // Confere se todos os sites e enlaces já existem no projeto escolhido.
+      const { data: sites, error: sitesError } = await supabase
+        .from("sites")
+        .select("id, name");
+
+      if (sitesError) throw sitesError;
+
+      const sitesByName = new Map(
+        (sites ?? []).map((site) => [normalizeSiteName(site.name), site.id])
+      );
+
+      const { data: links, error: linksError } = await supabase
+        .from("links")
+        .select("id, project_id, name, distance_km, site_a_id, site_b_id")
+        .eq("project_id", projectId);
+
+      if (linksError) throw linksError;
+
+      const linksByPair = new Map(
+        (links ?? []).map((link) => [
+          [link.site_a_id, link.site_b_id].sort().join(":"),
+          link,
+        ])
+      );
+
+      const matchedRows = preview.rows.map((row) => {
+        const siteAId = sitesByName.get(normalizeSiteName(row.site1));
+        const siteBId = sitesByName.get(normalizeSiteName(row.site2));
+
+        if (!siteAId || !siteBId) {
+          return { row, link: null };
+        }
+
+        const pairKey = [siteAId, siteBId].sort().join(":");
+        return { row, link: linksByPair.get(pairKey) ?? null };
+      });
+
+      const unmatched = matchedRows.filter((item) => !item.link);
+      if (unmatched.length > 0) {
+        const names = unmatched
+          .slice(0, 5)
+          .map(({ row }) => `${row.site1} → ${row.site2}`)
+          .join("; ");
+        throw new Error(
+          `${unmatched.length} enlace(s) do CSV não foram encontrados no projeto selecionado. Nenhuma gravação foi realizada. Verifique: ${names}`
+        );
+      }
+
+      const linkIds = matchedRows.map((item) => item.link!.id);
+      const { data: revisions, error: revisionsError } = await supabase
+        .from("pathloss_revisions")
+        .select("id, link_id, revision_number, content_hash")
+        .eq("project_id", projectId)
+        .in("link_id", linkIds)
+        .order("revision_number", { ascending: false });
+
+      if (revisionsError) throw revisionsError;
+
+      const latestRevision = new Map<string, {
+        id: string;
+        revision_number: number;
+        content_hash: string;
+      }>();
+
+      for (const revision of revisions ?? []) {
+        if (!latestRevision.has(revision.link_id)) {
+          latestRevision.set(revision.link_id, revision);
+        }
+      }
+
+      const prepared = await Promise.all(
+        matchedRows.map(async ({ row, link }) => {
+          const { id: _csvRowNumber, ...normalizedData } = row;
+          const contentHash = await calculateContentHash(normalizedData);
+          const previous = latestRevision.get(link!.id);
+
+          return {
+            row,
+            link: link!,
+            normalizedData,
+            contentHash,
+            previous,
+            changed: !previous || previous.content_hash !== contentHash,
+          };
+        })
+      );
+
+      const changed = prepared.filter((item) => item.changed);
+      const unchanged = prepared.filter((item) => !item.changed);
+
+      // O CSV original só é enviado após a confirmação explícita.
+      const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      uploadedPath = `${projectId}/${timestamp}_${safeFileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("pathloss-csv")
+        .upload(uploadedPath, file, {
+          contentType: file.type || "text/csv",
+          upsert: false,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data: importRecord, error: importError } = await supabase
+        .from("pathloss_imports")
+        .insert({
+          project_id: projectId,
+          source_file_name: file.name,
+          total_links: prepared.length,
+          created_revisions: changed.length,
+          unchanged_links: unchanged.length,
+          error_count: 0,
+          details: {
+            changed_links: changed.map((item) => ({
+              link_id: item.link.id,
+              site1: item.row.site1,
+              site2: item.row.site2,
+            })),
+            unchanged_links: unchanged.map((item) => ({
+              link_id: item.link.id,
+              site1: item.row.site1,
+              site2: item.row.site2,
+            })),
+            links_not_in_csv: (links ?? [])
+              .filter((link) => !linkIds.includes(link.id))
+              .map((link) => ({
+                link_id: link.id,
+                name: link.name,
+              })),
+          },
+          created_by: user.id,
+          storage_bucket: "pathloss-csv",
+          storage_path: uploadedPath,
+          file_size: file.size,
+          file_mime_type: file.type || "text/csv",
+        })
+        .select("id")
+        .single();
+
+      if (importError || !importRecord) {
+        throw importError ?? new Error("Não foi possível registrar a importação.");
+      }
+      importRecordId = importRecord.id;
+
+      const revisionPayload = changed.map((item) => ({
+        project_id: projectId,
+        link_id: item.link.id,
+        import_id: importRecord.id,
+        revision_number: (item.previous?.revision_number ?? 0) + 1,
+        previous_revision_id: item.previous?.id ?? null,
+        raw_data: item.row.raw,
+        normalized_data: item.normalizedData,
+        content_hash: item.contentHash,
+        revision_reason: item.previous
+          ? "Alteração identificada em nova importação Pathloss"
+          : "Primeira importação Pathloss",
+        created_by: user.id,
+      }));
+
+      if (revisionPayload.length > 0) {
+        const { error: revisionInsertError } = await supabase
+          .from("pathloss_revisions")
+          .insert(revisionPayload);
+
+        if (revisionInsertError) throw revisionInsertError;
+      }
+
+      setImportResult(
+        `Importação concluída: ${prepared.length} enlace(s) processado(s), ` +
+        `${changed.length} nova(s) revisão(ões) e ${unchanged.length} sem alteração.`
+      );
+      setPreview(null);
+      setFile(null);
+      const input = document.getElementById("pathloss-file") as HTMLInputElement | null;
+      if (input) input.value = "";
+    } catch (err) {
+      console.error("Erro na importação Pathloss:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Erro inesperado ao confirmar a importação."
+      );
+
+      // Melhor esforço para desfazer o que já foi criado caso uma etapa falhe.
+      if (importRecordId) {
+        const { error: deleteImportError } = await supabase
+          .from("pathloss_imports")
+          .delete()
+          .eq("id", importRecordId);
+        if (deleteImportError) {
+          console.error("Não foi possível remover o registro parcial:", deleteImportError);
+        }
+      }
+
+      if (uploadedPath) {
+        const { error: removeError } = await supabase.storage
+          .from("pathloss-csv")
+          .remove([uploadedPath]);
+        if (removeError) {
+          console.error("Não foi possível remover o CSV enviado:", removeError);
+        }
+      }
+    } finally {
+      setSavingImport(false);
+    }
+  }
 
   // ====================================================
   // LEITURA DO ARQUIVO
@@ -1120,6 +1378,13 @@ export default function CalculosPage() {
             {message}
           </div>
         )}
+
+        {importResult && (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+            {importResult}
+          </div>
+        )}
       </section>
 
       {/* 3. PRÉVIA DA IMPORTAÇÃO */}
@@ -1377,8 +1642,8 @@ export default function CalculosPage() {
                             ) : (
                               <tr key={`${item.label}-${index}`} className="odd:bg-white even:bg-slate-50/50 hover:bg-blue-50/40">
                                 <td className="border-b border-slate-100 px-4 py-2.5 font-medium text-slate-600">{item.label}</td>
-                                <td className="border-b border-slate-100 px-4 py-2.5 text-center text-slate-800">{item.v1 || "—"}</td>
-                                <td className="border-b border-slate-100 px-4 py-2.5 text-center text-slate-800">{item.v2 || "—"}</td>
+                                <td className="border-b border-slate-100 px-4 py-2.5 text-slate-800">{item.v1 || "—"}</td>
+                                <td className="border-b border-slate-100 px-4 py-2.5 text-slate-800">{item.v2 || "—"}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1441,6 +1706,30 @@ export default function CalculosPage() {
               </div>
             </div>
           </div>
+
+          <div className="flex flex-col gap-3 border-t border-slate-200 p-6">
+            <button
+              type="button"
+              onClick={confirmImport}
+              disabled={savingImport || !preview || !file || !projectId}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#123b65] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#0d2d4d] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {savingImport ? (
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                  Gravando importação...
+                </>
+              ) : (
+                <>
+                  <FileCheck className="h-5 w-5" />
+                  Confirmar importação e gravação
+                </>
+              )}
+            </button>
+            <p className="text-center text-xs text-slate-500">
+              O CSV e os dados serão gravados somente após sua confirmação.
+            </p>
+          </div>
         </section>
       )}
 
@@ -1501,10 +1790,10 @@ export default function CalculosPage() {
               Importação restrita ao projeto selecionado
             </h3>
             <p className="mt-1 text-sm text-blue-800">
-              A leitura considera todos os enlaces do arquivo. Na etapa
-              seguinte, a comparação e as revisões serão vinculadas
-              exclusivamente ao projeto selecionado, preservando o histórico
-              dos demais projetos.
+              A comparação e as revisões são vinculadas exclusivamente ao
+              projeto selecionado, preservando o histórico dos demais projetos.
+              Enlaces do CSV que não estejam cadastrados no projeto impedem a
+              gravação para evitar associações incorretas.
             </p>
           </div>
         </div>
