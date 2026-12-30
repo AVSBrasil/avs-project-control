@@ -531,6 +531,44 @@ function getAnnualDowntime(item: PerformanceItem): string | null {
   return `${minutes} min ${seconds} s/ano`;
 }
 
+function getRawValue(row: CsvLink, aliases: string[]): string {
+  const normalizedAliases = aliases.map(normalizeHeader);
+  const entry = Object.entries(row.raw).find(([header]) =>
+    normalizedAliases.includes(normalizeHeader(header))
+  );
+  return entry?.[1]?.trim() ?? "";
+}
+
+function getPerformanceItem(
+  row: CsvLink,
+  keys: string[],
+  side: "general" | "site1" | "site2" = "general"
+): PerformanceItem | undefined {
+  const groups = side === "general"
+    ? [row.performance.general, row.performance.site1, row.performance.site2]
+    : side === "site1"
+      ? [row.performance.site1, row.performance.general]
+      : [row.performance.site2, row.performance.general];
+  const normalizedKeys = keys.map(normalizeHeader);
+  for (const group of groups) {
+    const found = group.find((item) => normalizedKeys.includes(item.key));
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function getTechnicalValue(
+  row: CsvLink,
+  keys: string[],
+  side: "site1" | "site2" | "general" = "general",
+  rawAliases: string[] = []
+): string {
+  const rawValue = rawAliases.length ? getRawValue(row, rawAliases) : "";
+  if (rawValue) return rawValue;
+  const item = getPerformanceItem(row, keys, side);
+  return item ? formatPerformanceValue(item) : "";
+}
+
 function PerformanceCard({
   title,
   items,
@@ -1259,12 +1297,12 @@ export default function CalculosPage() {
                       </td>
                       <td className="px-3 py-3">
                         <span className="inline-flex rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-800">
-                          {formatAntennaValue(row.aev1, "m²")}
+                          {(row.aev1 === null ? "" : formatAntennaValue(row.aev1, "m²"))}
                         </span>
                       </td>
                       <td className="px-3 py-3">
                         <span className="inline-flex rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-800">
-                          {formatAntennaValue(row.aev2, "m²")}
+                          {(row.aev2 === null ? "" : formatAntennaValue(row.aev2, "m²"))}
                         </span>
                       </td>
                       <td className="px-3 py-3">
@@ -1316,171 +1354,87 @@ export default function CalculosPage() {
                   </summary>
 
                   <div className="border-t border-slate-200 bg-slate-50 p-4">
-                    {/* EQUIPAMENTOS */}
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      {[row.radio1, row.radio2].map((radio, index) => (
-                        <div
-                          key={index}
-                          className="rounded-lg border border-slate-200 bg-white p-4"
-                        >
-                          <h5 className="mb-3 text-sm font-semibold text-slate-800">
-                            Equipamento — Site {index + 1}
-                          </h5>
-                          <div className="space-y-2 text-xs">
-                            {[
-                              ["Modelo original", radio.raw],
-                              ["IDU", radio.idu],
-                              ["ODU", radio.odu],
-                              ["Potência", radio.power],
-                              ["Frequência", radio.frequency],
-                              ["Largura de banda", radio.bandwidth],
-                              ["Modulação", radio.modulation],
-                              ["Capacidade", radio.capacity],
-                            ].map(([label, value]) => (
-                              <div
-                                key={label}
-                                className="flex justify-between gap-3 border-b border-slate-100 pb-2"
-                              >
-                                <span className="text-slate-500">{label}</span>
-                                <span className="text-right font-medium text-slate-800">
-                                  {value || "Não identificado"}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* PARÂMETROS DOS SITES */}
-                    <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
-                      <h5 className="mb-3 text-sm font-semibold text-slate-800">
-                        Parâmetros dos sites
-                      </h5>
-
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        {/* SITE 1 */}
-                        <div>
-                          <p className="mb-2 text-xs font-semibold text-slate-700">
-                            Site 1 — {row.site1}
-                          </p>
-                          <div className="space-y-1 text-xs text-slate-600">
-                            <p>Latitude: {row.latitude1 || "—"}</p>
-                            <p>Longitude: {row.longitude1 || "—"}</p>
-                            <p>Azimute: {row.azimuth1 || "—"}</p>
-                            <p>
-                              Ângulo vertical: {row.verticalAngle1 || "—"}
-                            </p>
-                            <p>Elevação do site: {row.elevation1 || "—"}</p>
-
-                            <div className="mt-3 space-y-1 border-t border-slate-200 pt-2">
-                              <p className="font-semibold text-slate-700">
-                                Antena
-                              </p>
-                              <p>Modelo: {row.antenna1 || "—"}</p>
-                              <p>
-                                Diâmetro:{" "}
-                                {formatAntennaValue(
-                                  row.antennaDiameter1,
-                                  "m"
-                                )}
-                              </p>
-                              <p>
-                                AEV:{" "}
-                                {formatAntennaValue(row.aev1, "m²")}
-                              </p>
-                              <p>
-                                Ganho: {row.antennaGainDbi1 || "—"} dBi
-                              </p>
-                              <p>
-                                Ganho: {row.antennaGainDbd1 || "—"} dBd
-                              </p>
-                              <p>
-                                Altura da antena: {row.antennaHeight1 || "—"}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* SITE 2 */}
-                        <div>
-                          <p className="mb-2 text-xs font-semibold text-slate-700">
-                            Site 2 — {row.site2}
-                          </p>
-                          <div className="space-y-1 text-xs text-slate-600">
-                            <p>Latitude: {row.latitude2 || "—"}</p>
-                            <p>Longitude: {row.longitude2 || "—"}</p>
-                            <p>Azimute: {row.azimuth2 || "—"}</p>
-                            <p>
-                              Ângulo vertical: {row.verticalAngle2 || "—"}
-                            </p>
-                            <p>Elevação do site: {row.elevation2 || "—"}</p>
-
-                            <div className="mt-3 space-y-1 border-t border-slate-200 pt-2">
-                              <p className="font-semibold text-slate-700">
-                                Antena
-                              </p>
-                              <p>Modelo: {row.antenna2 || "—"}</p>
-                              <p>
-                                Diâmetro:{" "}
-                                {formatAntennaValue(
-                                  row.antennaDiameter2,
-                                  "m"
-                                )}
-                              </p>
-                              <p>
-                                AEV:{" "}
-                                {formatAntennaValue(row.aev2, "m²")}
-                              </p>
-                              <p>
-                                Ganho: {row.antennaGainDbi2 || "—"} dBi
-                              </p>
-                              <p>
-                                Ganho: {row.antennaGainDbd2 || "—"} dBd
-                              </p>
-                              <p>
-                                Altura da antena: {row.antennaHeight2 || "—"}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* PERFORMANCE DO ENLACE */}
-                    <div className="mt-4 space-y-4">
-                      <div className="flex items-center gap-2">
-                        <Activity className="h-5 w-5 text-blue-700" />
+                    {/* TABELA PADRONIZADA DE PARÂMETROS TÉCNICOS */}
+                    <div className="mt-4 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                      <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
                         <h5 className="text-sm font-semibold text-slate-800">
-                          Performance do enlace
+                          Parâmetros técnicos do enlace
                         </h5>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Comparativo dos parâmetros dos dois extremos do enlace.
+                        </p>
                       </div>
 
-                      <PerformanceCard
-                        title="Performance geral do enlace"
-                        items={row.performance.general}
-                      />
-
-                      <div className="grid gap-4 xl:grid-cols-2">
-                        <PerformanceCard
-                          title={`Performance — Site 1: ${row.site1}`}
-                          items={row.performance.site1}
-                        />
-                        <PerformanceCard
-                          title={`Performance — Site 2: ${row.site2}`}
-                          items={row.performance.site2}
-                        />
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="bg-slate-100 text-slate-700">
+                              <th className="w-[34%] border-b border-slate-200 px-4 py-3 font-semibold">Parâmetro</th>
+                              <th className="w-[33%] border-b border-slate-200 px-4 py-3 font-semibold">{row.site1}</th>
+                              <th className="w-[33%] border-b border-slate-200 px-4 py-3 font-semibold">{row.site2}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {([
+                              { section: "LOCALIZAÇÃO E ESTRUTURA" },
+                              { label: "Latitude", v1: row.latitude1, v2: row.latitude2 },
+                              { label: "Longitude", v1: row.longitude1, v2: row.longitude2 },
+                              { label: "Azimute (°)", v1: row.azimuth1, v2: row.azimuth2 },
+                              { label: "Ângulo vertical (°)", v1: row.verticalAngle1, v2: row.verticalAngle2 },
+                              { label: "Elevação do site (m)", v1: row.elevation1, v2: row.elevation2 },
+                              { label: "Altura da torre (m)", v1: getRawValue(row, ["towerheightm1", "towerheight1"]), v2: getRawValue(row, ["towerheightm2", "towerheight2"]) },
+                              { section: "ANTENAS" },
+                              { label: "Modelo da antena", v1: row.antenna1, v2: row.antenna2 },
+                              { label: "Diâmetro da antena (m)", v1: (row.antennaDiameter1 === null ? "" : formatAntennaValue(row.antennaDiameter1, "m")), v2: (row.antennaDiameter2 === null ? "" : formatAntennaValue(row.antennaDiameter2, "m")) },
+                              { label: "AEV (m²)", v1: (row.aev1 === null ? "" : formatAntennaValue(row.aev1, "m²")), v2: (row.aev2 === null ? "" : formatAntennaValue(row.aev2, "m²")) },
+                              { label: "Ganho da antena (dBi)", v1: row.antennaGainDbi1, v2: row.antennaGainDbi2 },
+                              { label: "Altura da antena (m)", v1: row.antennaHeight1, v2: row.antennaHeight2 },
+                              { label: "Perda nos acopladores (dB)", v1: getRawValue(row, ["couplinglossdb1", "couplerlossdb1", "feederlossdb1"]), v2: getRawValue(row, ["couplinglossdb2", "couplerlossdb2", "feederlossdb2"]) },
+                              { section: "CARACTERÍSTICAS DO ENLACE" },
+                              { label: "Frequência central (MHz)", v1: getRawValue(row, ["centerfrequency1", "centralfrequency1", "frequency1"]), v2: getRawValue(row, ["centerfrequency2", "centralfrequency2", "frequency2"]) },
+                              { label: "Polarização", v1: getRawValue(row, ["polarization1", "polarisation1"]), v2: getRawValue(row, ["polarization2", "polarisation2"]) },
+                              { label: "Distância do enlace (km)", v1: getTechnicalValue(row, ["pathlengthkm"], "general"), v2: "" },
+                              { label: "Perda por difração (dB)", v1: getTechnicalValue(row, ["diffractionlossdb"], "site1"), v2: getTechnicalValue(row, ["diffractionlossdb"], "site2") },
+                              { label: "Configuração", v1: getRawValue(row, ["configuration1", "systemconfiguration1", "protectionconfiguration1"]), v2: getRawValue(row, ["configuration2", "systemconfiguration2", "protectionconfiguration2"]) },
+                              { section: "EQUIPAMENTOS DE RÁDIO" },
+                              { label: "Modelo do rádio", v1: row.radio1.raw, v2: row.radio2.raw },
+                              { label: "Largura de banda (MHz)", v1: row.radio1.bandwidth.replace(" MHz", ""), v2: row.radio2.bandwidth.replace(" MHz", "") },
+                              { label: "Modulação", v1: row.radio1.modulation, v2: row.radio2.modulation },
+                              { label: "Capacidade (Mbps)", v1: row.radio1.capacity.replace(" Mbps", ""), v2: row.radio2.capacity.replace(" Mbps", "") },
+                              { section: "TRANSMISSÃO E RECEPÇÃO" },
+                              { label: "Potência de TX (watts)", v1: getTechnicalValue(row, ["txpowerwatts"], "site1"), v2: getTechnicalValue(row, ["txpowerwatts"], "site2") },
+                              { label: "Frequência de TX (MHz)", v1: getRawValue(row, ["txfrequency1", "transmitfrequency1"]), v2: getRawValue(row, ["txfrequency2", "transmitfrequency2"]) },
+                              { label: "Potência de TX (dBm)", v1: getTechnicalValue(row, ["txpowerdbm"], "site1"), v2: getTechnicalValue(row, ["txpowerdbm"], "site2") },
+                              { label: "Limiar de recepção (dBm)", v1: getTechnicalValue(row, ["rxthresholdleveldbm", "rxthresholdcriteria"], "site1"), v2: getTechnicalValue(row, ["rxthresholdleveldbm", "rxthresholdcriteria"], "site2") },
+                              { label: "Sinal recebido (dBm)", v1: getTechnicalValue(row, ["receivesignaldbm", "receivesignaldBm"], "site1"), v2: getTechnicalValue(row, ["receivesignaldbm", "receivesignaldBm"], "site2") },
+                              { label: "Margem de Fade (dB)", v1: getTechnicalValue(row, ["thermalfademargindb"], "site1"), v2: getTechnicalValue(row, ["thermalfademargindb"], "site2") },
+                              { label: "Efetiva Margem de Fade (dB)", v1: getTechnicalValue(row, ["effectivefademargindb"], "site1"), v2: getTechnicalValue(row, ["effectivefademargindb"], "site2") },
+                              { section: "DESEMPENHO — PIOR MÊS" },
+                              { label: "Worst month SES (%)", v1: getTechnicalValue(row, ["worstmonthsespercent", "worstmonthses"], "site1"), v2: getTechnicalValue(row, ["worstmonthsespercent", "worstmonthses"], "site2") },
+                              { label: "Worst month SES (sec)", v1: getTechnicalValue(row, ["worstmonthsessec"], "site1"), v2: getTechnicalValue(row, ["worstmonthsessec"], "site2") },
+                              { label: "Worst month multipath availability (%)", v1: getTechnicalValue(row, ["worstmonthmultipathavailabilitypercent", "worstmonthmultipathavailabilityratio"], "site1"), v2: getTechnicalValue(row, ["worstmonthmultipathavailabilitypercent", "worstmonthmultipathavailabilityratio"], "site2") },
+                              { label: "Worst month multipath unavailability (sec)", v1: getTechnicalValue(row, ["worstmonthmultipathunavailabilitysec"], "site1"), v2: getTechnicalValue(row, ["worstmonthmultipathunavailabilitysec"], "site2") },
+                              { section: "DISPONIBILIDADE ANUAL" },
+                              { label: "Annual multipath availability (%)", v1: getTechnicalValue(row, ["annualmultipathavailabilitypercent", "annualmultipathavailabilityratio"], "site1"), v2: getTechnicalValue(row, ["annualmultipathavailabilitypercent", "annualmultipathavailabilityratio"], "site2") },
+                              { label: "Annual multipath unavailability (sec)", v1: getTechnicalValue(row, ["annualmultipathunavailabilitysec"], "site1"), v2: getTechnicalValue(row, ["annualmultipathunavailabilitysec"], "site2") },
+                              { label: "Annual rain availability (%)", v1: getTechnicalValue(row, ["annualrainavailabilitypercent", "annualrainavailabilityratio"], "site1"), v2: getTechnicalValue(row, ["annualrainavailabilitypercent", "annualrainavailabilityratio"], "site2") },
+                              { label: "Annual rain unavailability (min)", v1: getTechnicalValue(row, ["annualrainunavailabilitymin"], "site1"), v2: getTechnicalValue(row, ["annualrainunavailabilitymin"], "site2") },
+                              { label: "Annual availability (%)", v1: getTechnicalValue(row, ["annualavailabilitypercent", "annualavailabilityratio"], "site1"), v2: getTechnicalValue(row, ["annualavailabilitypercent", "annualavailabilityratio"], "site2") },
+                              { label: "Annual unavailability (min)", v1: getTechnicalValue(row, ["annualunavailabilitymin"], "site1"), v2: getTechnicalValue(row, ["annualunavailabilitymin"], "site2") },
+                            ] as Array<{ section?: string; label?: string; v1?: string; v2?: string }>).map((item, index) => item.section ? (
+                              <tr key={`section-${index}`} className="bg-blue-50/70">
+                                <td colSpan={3} className="border-y border-slate-200 px-4 py-2 font-semibold tracking-wide text-[#123b65]">{item.section}</td>
+                              </tr>
+                            ) : (
+                              <tr key={`${item.label}-${index}`} className="odd:bg-white even:bg-slate-50/50 hover:bg-blue-50/40">
+                                <td className="border-b border-slate-100 px-4 py-2.5 font-medium text-slate-600">{item.label}</td>
+                                <td className="border-b border-slate-100 px-4 py-2.5 text-slate-800">{item.v1 || "—"}</td>
+                                <td className="border-b border-slate-100 px-4 py-2.5 text-slate-800">{item.v2 || "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-
-                      {row.performance.general.length === 0 &&
-                        row.performance.site1.length === 0 &&
-                        row.performance.site2.length === 0 && (
-                          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                            Nenhum indicador de performance reconhecido neste
-                            registro. Consulte as colunas originais do CSV para
-                            conferência.
-                          </div>
-                        )}
                     </div>
 
                     {/* INCONSISTÊNCIAS */}
