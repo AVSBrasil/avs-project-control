@@ -481,59 +481,9 @@ function getPerformance(
 // COMPONENTE DE EXIBIÇÃO DA PERFORMANCE
 // ======================================================
 
-// Converte valores numéricos do Pathloss somente para apresentação.
-// O conteúdo original continua preservado em row.raw e item.value.
-function parsePerformanceNumber(value: string): number | null {
-  const normalized = value.trim().replace(/\s/g, "").replace(",", ".");
-  if (!normalized) return null;
-
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function formatDisplayNumber(value: number): string {
-  return new Intl.NumberFormat("pt-BR", {
-    maximumFractionDigits: 8,
-  }).format(value);
-}
-
+// Os indicadores de performance são apresentados exatamente como recebidos do CSV.
 function formatPerformanceValue(item: PerformanceItem): string {
-  const numericValue = parsePerformanceNumber(item.value);
-  if (numericValue === null) return item.value;
-
-  // Campos "ratio" são proporções (0 a 1): apresentar como percentual.
-  if (item.key.endsWith("ratio")) {
-    return `${formatDisplayNumber(numericValue * 100)}%`;
-  }
-
-  // Campos "percent" já vêm expressos em percentual no CSV.
-  if (item.key.endsWith("percent")) {
-    return `${formatDisplayNumber(numericValue)}%`;
-  }
-
   return item.value;
-}
-
-function getAnnualDowntime(item: PerformanceItem): string | null {
-  const numericValue = parsePerformanceNumber(item.value);
-  if (numericValue === null) return null;
-
-  // ratio é fração; percent já é percentual.
-  const unavailabilityRatio = item.key.endsWith("ratio")
-    ? numericValue
-    : item.key.endsWith("percent")
-      ? numericValue / 100
-      : null;
-
-  if (unavailabilityRatio === null || unavailabilityRatio < 0) return null;
-
-  const totalSeconds = Math.round(
-    unavailabilityRatio * 365 * 24 * 60 * 60
-  );
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${minutes} min ${seconds} s/ano`;
 }
 
 function getRawValue(row: CsvLink, aliases: string[]): string {
@@ -591,34 +541,16 @@ function PerformanceCard({
       </h5>
 
       <div className="grid gap-x-6 sm:grid-cols-2">
-        {items.map((item, index) => {
-          const downtime =
-            item.key === "annualunavailabilityratio" ||
-            item.key === "annualunavailabilitypercent"
-              ? getAnnualDowntime(item)
-              : null;
-
-          return (
-            <div key={`${item.key}-${index}`}>
-              <div className="flex items-start justify-between gap-3 border-b border-slate-100 py-2 text-xs">
-                <span className="text-slate-500">{item.label}</span>
-                <span className="text-right font-semibold text-slate-800">
-                  {formatPerformanceValue(item)}
-                </span>
-              </div>
-              {downtime !== null && (
-                <div className="flex items-start justify-between gap-3 border-b border-blue-100 bg-blue-50/70 px-2 py-2 text-xs">
-                  <span className="font-medium text-blue-800">
-                    Tempo indisponível estimado
-                  </span>
-                  <span className="text-right font-bold text-blue-900">
-                    {downtime}
-                  </span>
-                </div>
-              )}
+        {items.map((item, index) => (
+          <div key={`${item.key}-${index}`}>
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 py-2 text-xs">
+              <span className="text-slate-500">{item.label}</span>
+              <span className="text-right font-semibold text-slate-800">
+                {formatPerformanceValue(item)}
+              </span>
             </div>
-          );
-        })}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -1396,11 +1328,11 @@ export default function CalculosPage() {
                               { label: "Altura da antena (m)", v1: row.antennaHeight1, v2: row.antennaHeight2 },
                               { label: "Perda nos acopladores (dB)", v1: getRawValue(row, ["couplinglossdb1", "couplerlossdb1", "feederlossdb1"]), v2: getRawValue(row, ["couplinglossdb2", "couplerlossdb2", "feederlossdb2"]) },
                               { section: "CARACTERÍSTICAS DO ENLACE" },
-                              { label: "Frequência central (MHz)", v1: getRawValue(row, ["frequencymhz", "frequency", "centerfrequency", "centralfrequency"]), v2: "" },
-                              { label: "Polarização", v1: getRawValue(row, ["polarization", "polarisation"]), v2: "" },
-                              { label: "Distância do enlace (km)", v1: getTechnicalValue(row, ["pathlengthkm"], "general"), v2: "" },
-                              { label: "Perda por difração (dB)", v1: getTechnicalValue(row, ["diffractionlossdb"], "general"), v2: "" },
-                              { label: "Configuração", v1: getRawValue(row, ["configuration1", "configuration", "systemconfiguration1", "protectionconfiguration1"]), v2: "" },
+                              { label: "Frequência central (MHz)", center: getRawValue(row, ["frequencymhz", "frequency", "centerfrequency", "centralfrequency"]) },
+                              { label: "Polarização", center: getRawValue(row, ["polarization", "polarisation"]) },
+                              { label: "Distância do enlace (km)", center: getTechnicalValue(row, ["pathlengthkm"], "general") },
+                              { label: "Perda por difração (dB)", center: getTechnicalValue(row, ["diffractionlossdb"], "general") },
+                              { label: "Configuração", center: getRawValue(row, ["configuration1", "configuration", "systemconfiguration1", "protectionconfiguration1"]) },
                               { section: "EQUIPAMENTOS DE RÁDIO" },
                               { label: "Modelo do rádio", v1: row.radio1.raw, v2: row.radio2.raw },
                               { label: "Largura de banda (MHz)", v1: row.radio1.bandwidth.replace(" MHz", ""), v2: row.radio2.bandwidth.replace(" MHz", "") },
@@ -1426,9 +1358,14 @@ export default function CalculosPage() {
                               { label: "Annual rain unavailability (min)", v1: getTechnicalValue(row, ["annualrainunavailabilitymin"], "site1"), v2: getTechnicalValue(row, ["annualrainunavailabilitymin"], "site2") },
                               { label: "Annual availability (%)", v1: getTechnicalValue(row, ["annualavailabilitypercent", "annualavailabilityratio"], "site1"), v2: getTechnicalValue(row, ["annualavailabilitypercent", "annualavailabilityratio"], "site2") },
                               { label: "Annual unavailability (min)", v1: getTechnicalValue(row, ["annualunavailabilitymin"], "site1"), v2: getTechnicalValue(row, ["annualunavailabilitymin"], "site2") },
-                            ] as Array<{ section?: string; label?: string; v1?: string; v2?: string }>).map((item, index) => item.section ? (
+                            ] as Array<{ section?: string; label?: string; v1?: string; v2?: string; center?: string }>).map((item, index) => item.section ? (
                               <tr key={`section-${index}`} className="bg-blue-50/70">
                                 <td colSpan={3} className="border-y border-slate-200 px-4 py-2 font-semibold tracking-wide text-[#123b65]">{item.section}</td>
+                              </tr>
+                            ) : item.center !== undefined ? (
+                              <tr key={`${item.label}-${index}`} className="odd:bg-white even:bg-slate-50/50 hover:bg-blue-50/40">
+                                <td className="border-b border-slate-100 px-4 py-2.5 font-medium text-slate-600">{item.label}</td>
+                                <td colSpan={2} className="border-b border-slate-100 px-4 py-2.5 text-center font-medium text-slate-800">{item.center || "—"}</td>
                               </tr>
                             ) : (
                               <tr key={`${item.label}-${index}`} className="odd:bg-white even:bg-slate-50/50 hover:bg-blue-50/40">
