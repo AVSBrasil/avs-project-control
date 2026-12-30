@@ -1643,7 +1643,7 @@ export default function CalculosPage() {
                               <tr key={`${item.label}-${index}`} className="odd:bg-white even:bg-slate-50/50 hover:bg-blue-50/40">
                                 <td className="border-b border-slate-100 px-4 py-2.5 font-medium text-slate-600">{item.label}</td>
                                 <td className="border-b border-slate-100 px-4 py-2.5 text-slate-800">{item.v1 || "—"}</td>
-                                <td className="border-b border-slate-100 px-4 py-2.5 text-slate-800">{item.v2 || "—"}</td>
+                                <td className="border-b border-slate-100 px-4 py-2.5 text-center text-slate-800">{item.v2 || "—"}</td>
                               </tr>
                             ))}
                           </tbody>
