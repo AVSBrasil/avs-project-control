@@ -1307,8 +1307,8 @@ export default function CalculosPage() {
                           <thead>
                             <tr className="bg-slate-100 text-slate-700">
                               <th className="w-[34%] border-b border-slate-200 px-4 py-3 font-semibold">Parâmetro</th>
-                              <th className="w-[33%] border-b border-slate-200 px-4 py-3 font-semibold">{row.site1}</th>
-                              <th className="w-[33%] border-b border-slate-200 px-4 py-3 font-semibold">{row.site2}</th>
+                              <th className="w-[33%] border-b border-slate-200 px-4 py-3 text-center font-semibold">{row.site1}</th>
+                              <th className="w-[33%] border-b border-slate-200 px-4 py-3 text-center font-semibold">{row.site2}</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1360,7 +1360,14 @@ export default function CalculosPage() {
                               { label: "Annual unavailability (min)", v1: getTechnicalValue(row, ["annualunavailabilitymin"], "site1"), v2: getTechnicalValue(row, ["annualunavailabilitymin"], "site2") },
                             ] as Array<{ section?: string; label?: string; v1?: string; v2?: string; center?: string }>).map((item, index) => item.section ? (
                               <tr key={`section-${index}`} className="bg-blue-50/70">
-                                <td colSpan={3} className="border-y border-slate-200 px-4 py-2 font-semibold tracking-wide text-[#123b65]">{item.section}</td>
+                                {item.section === "CARACTERÍSTICAS DO ENLACE" ? (
+                                  <>
+                                    <td className="border-y border-slate-200 px-4 py-2" />
+                                    <td colSpan={2} className="border-y border-slate-200 px-4 py-2 text-center font-semibold tracking-wide text-[#123b65]">{item.section}</td>
+                                  </>
+                                ) : (
+                                  <td colSpan={3} className="border-y border-slate-200 px-4 py-2 font-semibold tracking-wide text-[#123b65]">{item.section}</td>
+                                )}
                               </tr>
                             ) : item.center !== undefined ? (
                               <tr key={`${item.label}-${index}`} className="odd:bg-white even:bg-slate-50/50 hover:bg-blue-50/40">
