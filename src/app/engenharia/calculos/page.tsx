@@ -22,6 +22,7 @@ import {
   Radio,
   FileCheck,
   AlertTriangle,
+  Activity,
 } from "lucide-react";
 
 // ======================================================
@@ -50,6 +51,17 @@ type RadioModel = {
   capacity: string;
 };
 
+type PerformanceItem = {
+  label: string;
+  value: string;
+};
+
+type LinkPerformance = {
+  general: PerformanceItem[];
+  site1: PerformanceItem[];
+  site2: PerformanceItem[];
+};
+
 type CsvLink = {
   id: number;
   site1: string;
@@ -68,6 +80,7 @@ type CsvLink = {
   antenna2: string;
   radio1: RadioModel;
   radio2: RadioModel;
+  performance: LinkPerformance;
   raw: Record<string, string>;
   issues: string[];
 };
@@ -79,7 +92,7 @@ type CsvPreview = {
 };
 
 // ======================================================
-// FUNÇÕES DE LEITURA DO CSV
+// NORMALIZAÇÃO DOS CABEÇALHOS
 // ======================================================
 
 function normalizeHeader(value: string): string {
@@ -195,12 +208,10 @@ function getColumn(
   const normalizedAliases = aliases.map(normalizeHeader);
   const normalizedHeaders = headers.map(normalizeHeader);
 
-  // Primeiro: correspondência exata
   let index = normalizedHeaders.findIndex((header) =>
     normalizedAliases.includes(header)
   );
 
-  // Segundo: correspondência parcial pelo início do cabeçalho
   if (index < 0) {
     index = normalizedHeaders.findIndex((header) =>
       normalizedAliases.some((alias) =>
@@ -250,20 +261,9 @@ function interpretRadioModel(model: string): RadioModel {
 
   if (!raw) return result;
 
-  // ----------------------------------------------------
-  // IDU
-  // Exemplo: CTRE6v2H18_28M 128Q 158
-  // IDU = CTR
-  // ----------------------------------------------------
-
   if (/^CTR/i.test(raw)) {
     result.idu = "CTR";
   }
-
-  // ----------------------------------------------------
-  // ODU
-  // 6v2 = 600 V2
-  // ----------------------------------------------------
 
   const oduMatch = raw.match(/(\d+)\s*[vV]\s*(\d+)/);
 
@@ -274,36 +274,19 @@ function interpretRadioModel(model: string): RadioModel {
     if (oduCode === "6V2") {
       result.odu = "600 V2";
     } else {
-      result.odu =
-        `${oduMatch[1]} V${oduMatch[2]}`;
+      result.odu = `${oduMatch[1]} V${oduMatch[2]}`;
     }
   }
-
-  // ----------------------------------------------------
-  // POTÊNCIA
-  // H = High Power
-  // ----------------------------------------------------
 
   if (/H\d{1,2}_/i.test(raw)) {
     result.power = "High Power";
   }
-
-  // ----------------------------------------------------
-  // FREQUÊNCIA CENTRAL
-  // H18 = 18 GHz
-  // H7 = 7 GHz
-  // ----------------------------------------------------
 
   const frequencyMatch = raw.match(/H(\d{1,2})_/i);
 
   if (frequencyMatch) {
     result.frequency = `${frequencyMatch[1]} GHz`;
   }
-
-  // ----------------------------------------------------
-  // LARGURA DE BANDA
-  // 28M = 28 MHz
-  // ----------------------------------------------------
 
   const bandwidthMatch = raw.match(
     /_(\d+(?:[.,]\d+)?)M/i
@@ -314,26 +297,13 @@ function interpretRadioModel(model: string): RadioModel {
       `${bandwidthMatch[1].replace(",", ".")} MHz`;
   }
 
-  // ----------------------------------------------------
-  // MODULAÇÃO
-  // 128Q = 128 QAM
-  // 256Q = 256 QAM
-  // ----------------------------------------------------
-
   const modulationMatch = raw.match(
     /(\d+)\s*Q(?:AM)?/i
   );
 
   if (modulationMatch) {
-    result.modulation =
-      `${modulationMatch[1]} QAM`;
+    result.modulation = `${modulationMatch[1]} QAM`;
   }
-
-  // ----------------------------------------------------
-  // CAPACIDADE
-  // Aceita 158 ou 158M
-  // Sempre exibe em Mbps
-  // ----------------------------------------------------
 
   const capacityMatch = raw.match(
     /\d+\s*Q(?:AM)?\s+(\d+(?:[.,]\d+)?)\s*M?/i
@@ -348,14 +318,209 @@ function interpretRadioModel(model: string): RadioModel {
 }
 
 // ======================================================
+// CAMPOS DE PERFORMANCE DO PATHLOSS
+// ======================================================
+
+const PERFORMANCE_FIELDS: Record<string, string> = {
+  // PERFORMANCE GERAL DO ENLACE
+  pathlengthkm: "Comprimento do percurso",
+  freespaceLossdb: "Perda em espaço livre",
+  freespaceLoss: "Perda em espaço livre",
+  atmosphericabsorptionlossdb: "Perda por absorção atmosférica",
+  fieldmargindb: "Margem de campo",
+  diffractionlossdb: "Perda por difração",
+  dispersivefadeoccurrencefactor: "Fator de ocorrência de desvanecimento dispersivo",
+  geoclimaticfactor: "Fator geoclimático",
+  pathinclinationmr: "Inclinação do percurso",
+  averageannualtemperaturec: "Temperatura média anual",
+  fadeoccurrencefactorpo: "Fator de ocorrência de desvanecimento",
+  rainregion: "Região de chuva",
+  rainrate001mmhr: "Taxa de chuva 0,01%",
+
+  // PERDAS E POTÊNCIA
+  netpathlossdb: "Perda líquida do percurso",
+  diversitynetpathlossdb: "Perda líquida do percurso com diversidade",
+  txpowerwatts: "Potência de transmissão",
+  txpowerdbm: "Potência de transmissão",
+  emissiondesignator: "Designação de emissão",
+  eirpdbm: "EIRP",
+  effectiveradiatedpowerdbm: "Potência efetivamente irradiada",
+  effectiveradiatedpowerwatts: "Potência efetivamente irradiada",
+
+  // LIMIAR E RECEPÇÃO
+  rxthresholdcriteria: "Critério de limiar de recepção",
+  rxthresholdleveldbm: "Nível de limiar de recepção",
+  rxthresholdlevelv: "Limiar de recepção",
+  receivesignaldBm: "Sinal recebido",
+  receivesignaldbm: "Sinal recebido",
+  receivesignalv: "Sinal recebido",
+  receivesignaldbv: "Sinal recebido",
+  receivefieldstrengthvm: "Intensidade do campo recebido",
+  receivefieldstrengthdbvm: "Intensidade do campo recebido",
+  diversityreceivesignaldBm: "Sinal recebido com diversidade",
+  diversityreceivesignaldbm: "Sinal recebido com diversidade",
+
+  // MARGENS DE DESVANECIMENTO
+  thermalfademargindb: "Margem de desvanecimento térmico",
+  xpdfademarginmultipathdb: "Margem XPD - multipercurso",
+  flatfademarginmultipathdb: "Margem de desvanecimento plano - multipercurso",
+  dispersivefademargindb: "Margem de desvanecimento dispersivo",
+  effectivefademargindb: "Margem efetiva de desvanecimento",
+
+  // MULTIPERCURSO - PIOR MÊS
+  worstmonthsesrratio: "SESR - pior mês",
+  worstmonthses: "SES - pior mês",
+  worstmonthsespercent: "SES - pior mês",
+  worstmonthsessec: "SES em segundos - pior mês",
+  worstmonthmultipathavailabilityratio: "Disponibilidade de multipercurso - pior mês",
+  worstmonthmultipathavailabilitypercent: "Disponibilidade de multipercurso - pior mês",
+  worstmonthmultipathunavailabilityratio: "Indisponibilidade de multipercurso - pior mês",
+  worstmonthmultipathunavailabilitypercent: "Indisponibilidade de multipercurso - pior mês",
+  worstmonthmultipathunavailabilitysec: "Indisponibilidade de multipercurso em segundos - pior mês",
+  worstmonthmultipathbberratio: "BBER de multipercurso - pior mês",
+  worstmonthmultipathbbepercent: "BBE de multipercurso - pior mês",
+  worstmonthmultipathesrratio: "ESR de multipercurso - pior mês",
+  worstmonthmultipathespercent: "ES de multipercurso - pior mês",
+
+  // MULTIPERCURSO - ANUAL
+  annualmultipathavailabilityratio: "Disponibilidade anual de multipercurso",
+  annualmultipathavailabilitypercent: "Disponibilidade anual de multipercurso",
+  annualmultipathunavailabilityratio: "Indisponibilidade anual de multipercurso",
+  annualmultipathunavailabilitypercent: "Indisponibilidade anual de multipercurso",
+  annualmultipathunavailabilitysec: "Indisponibilidade anual de multipercurso em segundos",
+
+  // CHUVA
+  rainratemmhr: "Taxa de chuva",
+  flatfademarginraindb: "Margem de desvanecimento plano - chuva",
+  rainattenuationdb: "Atenuação por chuva",
+
+  // CHUVA - PIOR MÊS
+  worstmonthrainbberratio: "BBER por chuva - pior mês",
+  worstmonthrainbbepercent: "BBE por chuva - pior mês",
+  worstmonthrainesrratio: "ESR por chuva - pior mês",
+  worstmonthrainespercent: "ES por chuva - pior mês",
+
+  // TOTAL - PIOR MÊS
+  worstmonthtotalbberratio: "BBER total - pior mês",
+  worstmonthtotalbbepercent: "BBE total - pior mês",
+  worstmonthtotalesrratio: "ESR total - pior mês",
+  worstmonthtotalespercent: "ES total - pior mês",
+
+  // CHUVA - ANUAL
+  annualrainavailabilityratio: "Disponibilidade anual por chuva",
+  annualrainavailabilitypercent: "Disponibilidade anual por chuva",
+  annualrainunavailabilityratio: "Indisponibilidade anual por chuva",
+  annualrainunavailabilitypercent: "Indisponibilidade anual por chuva",
+  annualrainunavailabilitymin: "Indisponibilidade anual por chuva em minutos",
+
+  // DISPONIBILIDADE TOTAL
+  annualavailabilityratio: "Disponibilidade anual total",
+  annualavailabilitypercent: "Disponibilidade anual total",
+  annualunavailabilityratio: "Indisponibilidade anual total",
+  annualunavailabilitypercent: "Indisponibilidade anual total",
+  annualunavailabilitymin: "Indisponibilidade anual total em minutos",
+};
+
+// ======================================================
+// IDENTIFICAR E ORGANIZAR PERFORMANCE
+// ======================================================
+
+function getPerformance(
+  headers: string[],
+  values: string[]
+): LinkPerformance {
+  const performance: LinkPerformance = {
+    general: [],
+    site1: [],
+    site2: [],
+  };
+
+  headers.forEach((header, index) => {
+    const value = (values[index] ?? "").trim();
+
+    if (!value) return;
+
+    const normalized = normalizeHeader(header);
+
+    let side: "1" | "2" | "general" = "general";
+    let base = normalized;
+
+    if (normalized.endsWith("1")) {
+      side = "1";
+      base = normalized.slice(0, -1);
+    } else if (normalized.endsWith("2")) {
+      side = "2";
+      base = normalized.slice(0, -1);
+    }
+
+    const label = PERFORMANCE_FIELDS[base];
+
+    if (!label) return;
+
+    const item: PerformanceItem = {
+      label,
+      value,
+    };
+
+    if (side === "1") {
+      performance.site1.push(item);
+    } else if (side === "2") {
+      performance.site2.push(item);
+    } else {
+      performance.general.push(item);
+    }
+  });
+
+  return performance;
+}
+
+// ======================================================
+// COMPONENTE DE EXIBIÇÃO DA PERFORMANCE
+// ======================================================
+
+function PerformanceCard({
+  title,
+  items,
+}: {
+  title: string;
+  items: PerformanceItem[];
+}) {
+  if (items.length === 0) return null;
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <h5 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
+        <Activity className="h-4 w-4 text-blue-600" />
+        {title}
+      </h5>
+
+      <div className="grid gap-x-6 sm:grid-cols-2">
+        {items.map((item, index) => (
+          <div
+            key={`${item.label}-${index}`}
+            className="flex items-start justify-between gap-3 border-b border-slate-100 py-2 text-xs"
+          >
+            <span className="text-slate-500">
+              {item.label}
+            </span>
+
+            <span className="text-right font-semibold text-slate-800">
+              {item.value}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ======================================================
 // CONVERSÃO DOS REGISTROS
 // ======================================================
 
 function createPreview(csvText: string): CsvPreview {
   const cleanText = csvText.replace(/^\uFEFF/, "");
-
   const delimiter = detectDelimiter(cleanText);
-
   const parsed = parseCsv(cleanText, delimiter);
 
   if (parsed.length < 2) {
@@ -365,10 +530,8 @@ function createPreview(csvText: string): CsvPreview {
   }
 
   const headers = parsed[0].map((header) => header.trim());
-
   const normalizedHeaders = headers.map(normalizeHeader);
 
-  // Verificar os cabeçalhos obrigatórios
   if (
     !normalizedHeaders.includes("sitename1") ||
     !normalizedHeaders.includes("sitename2")
@@ -378,7 +541,6 @@ function createPreview(csvText: string): CsvPreview {
     );
   }
 
-  // Verificar colunas de rádio
   const hasRadio1 =
     normalizedHeaders.includes("radiomodel1");
 
@@ -400,36 +562,16 @@ function createPreview(csvText: string): CsvPreview {
         raw[header] = values[columnIndex] ?? "";
       });
 
-      // ------------------------------------------------
-      // SITES
-      // ------------------------------------------------
+      const site1 = getColumn(headers, values, ["sitename1"]);
+      const site2 = getColumn(headers, values, ["sitename2"]);
 
-      const site1 = getColumn(headers, values, [
-        "sitename1",
-      ]);
-
-      const site2 = getColumn(headers, values, [
-        "sitename2",
-      ]);
-
-      // ------------------------------------------------
-      // RÁDIOS
-      // ------------------------------------------------
-
-      const radioRaw1 = getRadioColumn(
-        headers,
-        values,
-        "1"
-      );
-
-      const radioRaw2 = getRadioColumn(
-        headers,
-        values,
-        "2"
-      );
+      const radioRaw1 = getRadioColumn(headers, values, "1");
+      const radioRaw2 = getRadioColumn(headers, values, "2");
 
       const radio1 = interpretRadioModel(radioRaw1);
       const radio2 = interpretRadioModel(radioRaw2);
+
+      const performance = getPerformance(headers, values);
 
       const issues: string[] = [];
 
@@ -465,47 +607,23 @@ function createPreview(csvText: string): CsvPreview {
         issues.push("Capacidade do rádio 2 não identificada");
       }
 
-      // ------------------------------------------------
-      // DADOS DOS SITES
-      // ------------------------------------------------
-
       return {
         id: index + 1,
 
         site1,
         site2,
 
-        latitude1: getColumn(headers, values, [
-          "latitude1",
-        ]),
+        latitude1: getColumn(headers, values, ["latitude1"]),
+        latitude2: getColumn(headers, values, ["latitude2"]),
 
-        latitude2: getColumn(headers, values, [
-          "latitude2",
-        ]),
+        longitude1: getColumn(headers, values, ["longitude1"]),
+        longitude2: getColumn(headers, values, ["longitude2"]),
 
-        longitude1: getColumn(headers, values, [
-          "longitude1",
-        ]),
+        azimuth1: getColumn(headers, values, ["trueazimuth1"]),
+        azimuth2: getColumn(headers, values, ["trueazimuth2"]),
 
-        longitude2: getColumn(headers, values, [
-          "longitude2",
-        ]),
-
-        azimuth1: getColumn(headers, values, [
-          "trueazimuth1",
-        ]),
-
-        azimuth2: getColumn(headers, values, [
-          "trueazimuth2",
-        ]),
-
-        verticalAngle1: getColumn(headers, values, [
-          "verticalangle1",
-        ]),
-
-        verticalAngle2: getColumn(headers, values, [
-          "verticalangle2",
-        ]),
+        verticalAngle1: getColumn(headers, values, ["verticalangle1"]),
+        verticalAngle2: getColumn(headers, values, ["verticalangle2"]),
 
         elevation1: getColumn(headers, values, [
           "elevationm1",
@@ -517,16 +635,12 @@ function createPreview(csvText: string): CsvPreview {
           "elevation2",
         ]),
 
-        antenna1: getColumn(headers, values, [
-          "antennamodel1",
-        ]),
-
-        antenna2: getColumn(headers, values, [
-          "antennamodel2",
-        ]),
+        antenna1: getColumn(headers, values, ["antennamodel1"]),
+        antenna2: getColumn(headers, values, ["antennamodel2"]),
 
         radio1,
         radio2,
+        performance,
 
         raw,
         issues,
@@ -692,7 +806,6 @@ export default function CalculosPage() {
 
       let csvText = new TextDecoder("utf-8").decode(buffer);
 
-      // Compatibilidade com arquivos ANSI / Windows-1252
       if (csvText.includes("\uFFFD")) {
         csvText = new TextDecoder("windows-1252").decode(buffer);
       }
@@ -1230,6 +1343,8 @@ export default function CalculosPage() {
 
                   <div className="border-t border-slate-200 bg-slate-50 p-4">
 
+                    {/* EQUIPAMENTOS */}
+
                     <div className="grid gap-4 sm:grid-cols-2">
 
                       {[row.radio1, row.radio2].map(
@@ -1288,29 +1403,12 @@ export default function CalculosPage() {
                           </p>
 
                           <div className="space-y-1 text-xs text-slate-600">
-                            <p>
-                              Latitude: {row.latitude1 || "—"}
-                            </p>
-
-                            <p>
-                              Longitude: {row.longitude1 || "—"}
-                            </p>
-
-                            <p>
-                              Azimute: {row.azimuth1 || "—"}
-                            </p>
-
-                            <p>
-                              Ângulo vertical: {row.verticalAngle1 || "—"}
-                            </p>
-
-                            <p>
-                              Elevação: {row.elevation1 || "—"}
-                            </p>
-
-                            <p>
-                              Antena: {row.antenna1 || "—"}
-                            </p>
+                            <p>Latitude: {row.latitude1 || "—"}</p>
+                            <p>Longitude: {row.longitude1 || "—"}</p>
+                            <p>Azimute: {row.azimuth1 || "—"}</p>
+                            <p>Ângulo vertical: {row.verticalAngle1 || "—"}</p>
+                            <p>Elevação: {row.elevation1 || "—"}</p>
+                            <p>Antena: {row.antenna1 || "—"}</p>
                           </div>
                         </div>
 
@@ -1320,33 +1418,54 @@ export default function CalculosPage() {
                           </p>
 
                           <div className="space-y-1 text-xs text-slate-600">
-                            <p>
-                              Latitude: {row.latitude2 || "—"}
-                            </p>
-
-                            <p>
-                              Longitude: {row.longitude2 || "—"}
-                            </p>
-
-                            <p>
-                              Azimute: {row.azimuth2 || "—"}
-                            </p>
-
-                            <p>
-                              Ângulo vertical: {row.verticalAngle2 || "—"}
-                            </p>
-
-                            <p>
-                              Elevação: {row.elevation2 || "—"}
-                            </p>
-
-                            <p>
-                              Antena: {row.antenna2 || "—"}
-                            </p>
+                            <p>Latitude: {row.latitude2 || "—"}</p>
+                            <p>Longitude: {row.longitude2 || "—"}</p>
+                            <p>Azimute: {row.azimuth2 || "—"}</p>
+                            <p>Ângulo vertical: {row.verticalAngle2 || "—"}</p>
+                            <p>Elevação: {row.elevation2 || "—"}</p>
+                            <p>Antena: {row.antenna2 || "—"}</p>
                           </div>
                         </div>
 
                       </div>
+                    </div>
+
+                    {/* PERFORMANCE DO ENLACE */}
+
+                    <div className="mt-4 space-y-4">
+                      <div className="flex items-center gap-2">
+                        <Activity className="h-5 w-5 text-blue-700" />
+
+                        <h5 className="text-sm font-semibold text-slate-800">
+                          Performance do enlace
+                        </h5>
+                      </div>
+
+                      <PerformanceCard
+                        title="Performance geral do enlace"
+                        items={row.performance.general}
+                      />
+
+                      <div className="grid gap-4 xl:grid-cols-2">
+                        <PerformanceCard
+                          title={`Performance — Site 1: ${row.site1}`}
+                          items={row.performance.site1}
+                        />
+
+                        <PerformanceCard
+                          title={`Performance — Site 2: ${row.site2}`}
+                          items={row.performance.site2}
+                        />
+                      </div>
+
+                      {row.performance.general.length === 0 &&
+                        row.performance.site1.length === 0 &&
+                        row.performance.site2.length === 0 && (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                            Nenhum indicador de performance reconhecido neste registro.
+                            Consulte as colunas originais do CSV para conferência.
+                          </div>
+                        )}
                     </div>
 
                     {/* INCONSISTÊNCIAS */}
